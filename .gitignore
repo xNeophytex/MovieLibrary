@@ -1,0 +1,10 @@
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+
+# Build-Ausgaben, alte Installer und mpv (nicht im Repo)
+portable/
+
+# Chat-/Werkzeug-Ordner
+.cloud-attachments/
+.freebuff/
