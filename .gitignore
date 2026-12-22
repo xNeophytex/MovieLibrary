@@ -8,3 +8,6 @@ portable/
 # Chat-/Werkzeug-Ordner
 .cloud-attachments/
 .freebuff/
+
+# Lokale Backups
+/backup-*/
