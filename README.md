@@ -8,10 +8,10 @@ Fertige Programme gibt es auf der [Releases-Seite](https://github.com/xNeophytex
 
 ## Download
 
-- **Installer:** `MovieLibrary_0.5.0_x64-setup.exe` – installiert MovieLibrary für den aktuellen Benutzer (keine Adminrechte nötig), inklusive mpv und Startmenü-Eintrag.
-- **Portable:** `MovieLibrary_0.5.0_portable_x64.zip` – entpacken und `MovieLibrary.exe` starten. Der Ordner `mpv` muss daneben liegen.
+- **Installer:** `MovieLibrary_0.6.0_x64-setup.exe` – installiert MovieLibrary für den aktuellen Benutzer (keine Adminrechte nötig), inklusive mpv und Startmenü-Eintrag.
+- **Portable:** `MovieLibrary_0.6.0_portable_x64.zip` – entpacken und `MovieLibrary.exe` starten. Der Ordner `mpv` muss daneben liegen.
 
-Voraussetzungen: Windows 10 oder 11 (64 Bit) und die WebView2-Runtime (bei Windows 11 vorinstalliert).
+Voraussetzungen: Windows 10 oder 11 (64 Bit) und die WebView2-Runtime (bei Windows 11 vorinstalliert). Die Programme sind nicht code-signiert; Windows SmartScreen kann beim ersten Start warnen.
 
 ## Funktionen
 
@@ -23,6 +23,8 @@ Voraussetzungen: Windows 10 oder 11 (64 Bit) und die WebView2-Runtime (bei Windo
 - Sammlungen (TMDB-Filmreihen), Kalender kommender Folgen, Altersfreigabe (FSK) pro Profil und Profile mit PIN
 - Verwaltung: Speicherübersicht, größte Filme, doppelte Filme (Papierkorb oder endgültig löschen) und Liste fehlender Daten
 - Backup und Wiederherstellung der Datenbank
+- Sprache der Oberfläche: Deutsch, English oder Systemsprache (Standard: Deutsch auf deutschem Windows, sonst Englisch); neu geladene TMDB-Metadaten und Serienstatus folgen der gewählten Sprache (gespeicherte Metadaten behalten ihre Sprache; „Alle Metadaten neu laden“ holt sie in der neuen Sprache)
+- Updates über GitHub-Releases: automatisch im Hintergrund oder manuell mit Hinweis und „Jetzt installieren“-Button (Einstellungen → Updates); die Updates sind nicht code-signiert. Bei der portablen Version installiert das Update eine neue Version für den aktuellen Benutzer – für eine portable Aktualisierung die neue ZIP-Datei entpacken.
 
 ## Technik
 
@@ -57,7 +59,7 @@ Die Icons lassen sich mit `python scripts/gen-icons.py` neu erzeugen (benötigt 
 ## Projektstruktur
 
 - `src-tauri/src/` – Rust-Backend (Scanner, Datenbank, TMDB, Player, Netzwerk)
-- `ui/` – Oberfläche (`index.html`, `app.js`, `styles.css`, `icon.png`)
+- `ui/` – Oberfläche (`index.html`, `app.js`, `i18n.js`, `styles.css`, `icon.png`)
 - `scripts/` – Icon-Generator
 - `portable/` – nicht im Repository (Build-Ausgaben, alte Installer und mpv)
 

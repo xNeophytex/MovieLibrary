@@ -1,6 +1,6 @@
 [package]
 name = "movielibrary"
-version = "0.5.0"
+version = "0.6.0"
 description = "MovieLibrary - deine Film- und Serienbibliothek fuer Windows"
 authors = ["MovieLibrary"]
 edition = "2021"

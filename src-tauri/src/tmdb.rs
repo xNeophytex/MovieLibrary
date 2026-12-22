@@ -71,7 +71,7 @@ impl Tmdb {
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(25))
             .connect_timeout(Duration::from_secs(10))
-            .user_agent("MovieLibrary/0.5 (Windows)")
+            .user_agent(format!("MovieLibrary/{} (Windows)", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| format!("Verbindung konnte nicht vorbereitet werden: {e}"))?;
         let bearer = key.len() > 50;
@@ -151,7 +151,7 @@ pub fn search(t: &Tmdb, kind: &str, query: &str, year: Option<i64>) -> Result<Ve
     };
     let mut q: Vec<(&str, String)> = vec![
         ("query", query.to_string()),
-        ("language", "de-DE".to_string()),
+        ("language", crate::lang::tmdb_code().to_string()),
         ("include_adult", "false".to_string()),
     ];
     if kind != "series" {
@@ -406,7 +406,7 @@ pub fn apply_movie_by_id(
     item_id: i64,
     tmdb_id: i64,
 ) -> Result<(), String> {
-    let mut d = t.get(&format!("/movie/{tmdb_id}"), &details_query("de-DE"))?;
+    let mut d = t.get(&format!("/movie/{tmdb_id}"), &details_query(crate::lang::tmdb_code()))?;
     let overview_empty = |v: &Value| {
         v["overview"]
             .as_str()
@@ -550,7 +550,7 @@ fn fetch_season(
     tmdb_id: i64,
     season: i64,
 ) -> Result<(), String> {
-    let d = t.get(&format!("/tv/{tmdb_id}/season/{season}"), &lang("de-DE"))?;
+    let d = t.get(&format!("/tv/{tmdb_id}/season/{season}"), &lang(crate::lang::tmdb_code()))?;
     let eps = d["episodes"].as_array().cloned().unwrap_or_default();
 
     let mut needed: HashSet<i64> = HashSet::new();
@@ -618,7 +618,7 @@ pub fn apply_series_by_id(
     series_key: &str,
     tmdb_id: i64,
 ) -> Result<(), String> {
-    let mut d = t.get(&format!("/tv/{tmdb_id}"), &details_query("de-DE"))?;
+    let mut d = t.get(&format!("/tv/{tmdb_id}"), &details_query(crate::lang::tmdb_code()))?;
     let overview_empty = |v: &Value| {
         v["overview"]
             .as_str()
@@ -947,7 +947,7 @@ pub fn fetch_recommendations(
     } else {
         format!("/movie/{tmdb_id}/recommendations")
     };
-    let d = t.get(&path, &lang("de-DE"))?;
+    let d = t.get(&path, &lang(crate::lang::tmdb_code()))?;
     let arr = d["results"].as_array().cloned().unwrap_or_default();
     let mut out: Vec<Value> = Vec::new();
     let mut seen: HashSet<i64> = HashSet::new();
@@ -1002,7 +1002,7 @@ pub fn fetch_collection(
     collection_id: i64,
     fallback_name: &str,
 ) -> Result<Value, String> {
-    let d = t.get(&format!("/collection/{collection_id}"), &lang("de-DE"))?;
+    let d = t.get(&format!("/collection/{collection_id}"), &lang(crate::lang::tmdb_code()))?;
     let name = d["name"]
         .as_str()
         .map(|s| s.trim().to_string())

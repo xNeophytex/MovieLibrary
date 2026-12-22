@@ -1,6 +1,6 @@
 {
   "name": "movielibrary",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "MovieLibrary – deine Film- und Serienbibliothek (lokal und NAS)",
   "scripts": {

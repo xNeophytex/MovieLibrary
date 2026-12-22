@@ -931,6 +931,13 @@ fn episode_view(
 }
 
 fn status_label_de(status: &str) -> String {
+    if crate::lang::is_en() {
+        return match status {
+            "Returning Series" => "Returning".to_string(),
+            "Ended" | "Canceled" | "Cancelled" => "Ended".to_string(),
+            other => other.to_string(),
+        };
+    }
     match status {
         "Returning Series" => "Läuft noch".to_string(),
         "Ended" => "Beendet".to_string(),

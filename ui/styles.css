@@ -1860,3 +1860,23 @@ textarea.plain-input { width: 100%; resize: vertical; min-height: 44px; line-hei
   margin: 0 0 16px;
 }
 .list-toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- Update-Hinweis ---------- */
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  margin: 2px 0 16px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(246, 169, 60, 0.16), rgba(246, 169, 60, 0.05));
+  border: 1px solid rgba(246, 169, 60, 0.4);
+  color: #ffe3ad;
+}
+.update-banner.hidden { display: none; }
+.update-banner-text { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; min-width: 0; }
+.update-banner-text svg { width: 18px; height: 18px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.update-banner-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.update-spinner { width: 16px; height: 16px; border-width: 2px; }
+.update-status { margin-top: 12px; font-size: 13px; color: var(--text-dim); line-height: 1.5; overflow-wrap: anywhere; }

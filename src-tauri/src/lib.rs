@@ -1,8 +1,10 @@
 mod db;
+mod lang;
 mod net;
 mod player;
 mod scanner;
 mod tmdb;
+mod update;
 
 use db::Source;
 use serde_json::{json, Value};
@@ -61,6 +63,12 @@ fn settings_json(conn: &rusqlite::Connection) -> Value {
         "scanOnStart": db::get_setting(conn, "scan_on_start").map(|v| v == "1").unwrap_or(false),
         "startFullscreen": db::get_setting(conn, "start_fullscreen").map(|v| v == "1").unwrap_or(false),
         "layout": if layout == "list" { "list" } else { "grid" },
+        "lang": match db::get_setting(conn, "lang").as_deref() {
+            Some("de") => "de",
+            Some("en") => "en",
+            _ => "system",
+        },
+        "updateMode": if db::get_setting(conn, "update_mode").as_deref() == Some("auto") { "auto" } else { "manual" },
         "playbackSpeed": db::get_playback_speed(conn, db::active_profile(conn)),
         "activeProfile": db::active_profile(conn),
         "profiles": db::list_profiles(conn).unwrap_or_default(),
@@ -124,7 +132,36 @@ fn set_settings(state: tauri::State<AppState>, patch: Value) -> Result<Value, St
             db::set_setting(&conn, "layout", v)?;
         }
     }
+    if let Some(v) = patch.get("lang").and_then(|v| v.as_str()) {
+        if matches!(v, "system" | "de" | "en") {
+            db::set_setting(&conn, "lang", v)?;
+        }
+    }
+    if let Some(v) = patch.get("updateMode").and_then(|v| v.as_str()) {
+        if matches!(v, "manual" | "auto") {
+            db::set_setting(&conn, "update_mode", v)?;
+        }
+    }
     Ok(settings_json(&conn))
+}
+
+// ---------- Sprache & Updates ----------
+
+#[tauri::command]
+fn set_language(lang: String) -> Value {
+    crate::lang::set(&lang);
+    json!({ "lang": crate::lang::tmdb_code() })
+}
+
+#[tauri::command(async)]
+fn check_update() -> Result<Value, String> {
+    off_thread(update::check_update)
+}
+
+#[tauri::command(async)]
+fn install_update(app: tauri::AppHandle, version: String, url: String, size: Option<u64>) -> Result<Value, String> {
+    let expected_size = size.unwrap_or(0);
+    off_thread(move || update::install_update(app, &version, &url, expected_size))
 }
 
 #[tauri::command(async)]
@@ -1578,6 +1615,9 @@ pub fn run() {
             get_app_info,
             get_settings,
             set_settings,
+            set_language,
+            check_update,
+            install_update,
             tmdb_check,
             pick_folder,
             get_library,

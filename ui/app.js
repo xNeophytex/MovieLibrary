@@ -5,6 +5,12 @@
 
   const { invoke, convertFileSrc } = window.__TAURI__.core;
 
+  // Native prompt (Profil umbenennen) in der aktiven Sprache anzeigen
+  const nativePrompt = typeof window.prompt === 'function' ? window.prompt.bind(window) : null;
+  if (nativePrompt) {
+    window.prompt = (message, def) => nativePrompt(window.I18N ? window.I18N.t(message) : message, def);
+  }
+
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const esc = (s) =>
@@ -46,6 +52,11 @@
     settings: {
       tmdbKey: '', autoEnrich: true, volume: 100, startView: 'discover',
       autoPlayNext: true, scanOnStart: false, startFullscreen: false, layout: 'grid', playbackSpeed: 1, activeProfile: 1, profiles: [],
+      lang: 'system', updateMode: 'manual',
+    },
+    update: {
+      checking: false, installing: false, available: false, latestVersion: '', downloadUrl: '', size: 0,
+      status: 'idle', error: null, percent: null, dismissedVersion: '', lastCheckAt: 0,
     },
     searchResults: null, searchLoading: false, searchBack: 'discover', searchToken: 0, searchTimer: null,
     notifiedNew: new Set(), initialized: false,
@@ -108,19 +119,22 @@
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
     return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
   }
+  const localeTag = () => (window.I18N ? window.I18N.locale() : 'de-DE');
+  const isEnglish = () => !!(window.I18N && window.I18N.lang() === 'en');
   function fmtDuration(mins) {
     mins = Math.round(Number(mins) || 0);
     if (mins <= 0) return '';
     const h = Math.floor(mins / 60), m = mins % 60;
-    if (h && m) return `${h} Std. ${m} Min.`;
-    if (h) return `${h} Std.`;
-    return `${m} Min.`;
+    const en = isEnglish();
+    if (h && m) return en ? `${h} hr ${m} min` : `${h} Std. ${m} Min.`;
+    if (h) return en ? `${h} hr` : `${h} Std.`;
+    return en ? `${m} min` : `${m} Min.`;
   }
   function fmtDate(iso) {
     if (!iso) return '';
     const d = new Date(iso + 'T00:00:00');
     if (isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return d.toLocaleDateString(localeTag(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   }
   function fmtBytes(bytes) {
     let n = Number(bytes) || 0;
@@ -128,7 +142,7 @@
     const units = ['KB', 'MB', 'GB', 'TB'];
     let i = -1;
     do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
-    return `${n.toLocaleString('de-DE', { maximumFractionDigits: n >= 100 ? 0 : 1 })} ${units[i]}`;
+    return `${n.toLocaleString(localeTag(), { maximumFractionDigits: n >= 100 ? 0 : 1 })} ${units[i]}`;
   }
   function parseExcludes(text) {
     const seen = new Set();
@@ -146,18 +160,20 @@
   function fmtDay(ts) {
     const d = new Date(ts * 1000);
     if (isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+    return d.toLocaleDateString(localeTag(), { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
   }
   function timeAgo(ts) {
     if (!ts) return '';
     const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
-    if (diff < 60) return 'gerade eben';
-    if (diff < 3600) return `vor ${Math.floor(diff / 60)} Min.`;
-    if (diff < 86400) return `vor ${Math.floor(diff / 3600)} Std.`;
-    if (diff < 86400 * 30) return `vor ${Math.floor(diff / 86400)} ${Math.floor(diff / 86400) === 1 ? 'Tag' : 'Tagen'}`;
-    return new Date(ts * 1000).toLocaleDateString('de-DE');
+    const en = isEnglish();
+    if (diff < 60) return en ? 'just now' : 'gerade eben';
+    if (diff < 3600) { const n = Math.floor(diff / 60); return en ? `${n} min ago` : `vor ${n} Min.`; }
+    if (diff < 86400) { const n = Math.floor(diff / 3600); return en ? `${n} hr ago` : `vor ${n} Std.`; }
+    if (diff < 86400 * 30) { const n = Math.floor(diff / 86400); return en ? `${n} ${n === 1 ? 'day' : 'days'} ago` : `vor ${n} ${n === 1 ? 'Tag' : 'Tagen'}`; }
+    return new Date(ts * 1000).toLocaleDateString(localeTag());
   }
-  const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'de', { sensitivity: 'base', numeric: true });
+  const sortLocale = () => (window.I18N ? window.I18N.lang() : 'de');
+  const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), sortLocale(), { sensitivity: 'base', numeric: true });
   function gridClass() { return 'movie-grid' + (state.settings.layout === 'list' ? ' is-list' : ''); }
 
   function sortItems(list, mode) {
@@ -366,7 +382,7 @@
     const res = isMovie ? ui.movieRes : '';
     const sort = isMovie ? ui.movieSort : ui.seriesSort;
     const attrs = (key) => `data-change="${kind}-filter" data-key="${key}"`;
-    const genres = Array.from(new Set(all.flatMap((x) => x.genres || []))).sort((a, b) => a.localeCompare(b, 'de'));
+    const genres = Array.from(new Set(all.flatMap((x) => x.genres || []))).sort((a, b) => a.localeCompare(b, sortLocale()));
     const years = Array.from(new Set(all.map((x) => x.year).filter(Boolean))).sort((a, b) => b - a);
     const ratingOpts = [['', 'Alle Bewertungen'], ['8', 'Ab 8 Sternen'], ['7', 'Ab 7 Sternen'], ['6', 'Ab 6 Sternen'], ['none', 'Ohne Bewertung']];
     const active = status !== 'all' || !!genre || !!year || !!rating || !!runtime || !!res || sort !== 'title';
@@ -526,6 +542,7 @@
       case 'settings': view.innerHTML = renderSettings(); break;
       default: view.innerHTML = '';
     }
+    syncUpdateUi();
   }
 
   function emptyActionsHtml() {
@@ -854,7 +871,7 @@
       const d = new Date(g.at * 1000);
       const label = sameDay(d, today) ? 'Heute' : sameDay(d, yest) ? 'Gestern' : fmtDay(g.at);
       return `<section class="section">
-        <div class="section-head"><h2 class="section-title">${esc(label)}</h2><span class="section-sub">${d.toLocaleDateString('de-DE')}</span></div>
+        <div class="section-head"><h2 class="section-title">${esc(label)}</h2><span class="section-sub">${d.toLocaleDateString(localeTag())}</span></div>
         <div class="${gridClass()}">${g.items.map((i) => i.html).join('')}</div>
       </section>`;
     }).join('');
@@ -1338,6 +1355,37 @@
       </div>
 
       <div class="panel">
+        <h2>Sprache</h2>
+        <div class="field">
+          <label for="lang-select">Sprache der Oberfläche</label>
+          <select id="lang-select" data-change="lang">
+            <option value="system" ${(s.lang || 'system') === 'system' ? 'selected' : ''}>Systemsprache (Standard)</option>
+            <option value="de" ${s.lang === 'de' ? 'selected' : ''}>Deutsch</option>
+            <option value="en" ${s.lang === 'en' ? 'selected' : ''}>English</option>
+          </select>
+          <small>„Systemsprache“ übernimmt die Windows-Sprache. Bei anderen Sprachen als Deutsch wird Englisch verwendet. Metadaten von TMDB werden in der gewählten Sprache geladen.</small>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Updates</h2>
+        <p class="panel-text">Aktuelle Version: <strong>${esc(info.version || '')}</strong></p>
+        <div class="field">
+          <label for="update-mode">Update-Verhalten</label>
+          <select id="update-mode" data-change="update-mode">
+            <option value="manual" ${(s.updateMode || 'manual') === 'manual' ? 'selected' : ''}>Manuell: Hinweis anzeigen, Installation auf Klick</option>
+            <option value="auto" ${s.updateMode === 'auto' ? 'selected' : ''}>Automatisch: Updates im Hintergrund herunterladen und installieren</option>
+          </select>
+        </div>
+        <div class="settings-actions" style="margin-top:12px">
+          <button class="btn btn-ghost" type="button" data-action="update-check" id="update-check-btn">Jetzt nach Updates suchen</button>
+          <button class="btn btn-primary hidden" type="button" data-action="update-install" id="update-install-btn">Jetzt installieren</button>
+        </div>
+        <div id="update-status" class="update-status"><span>${esc(updateStatusText())}</span></div>
+        <p class="panel-text small">Die App prüft beim Start und danach regelmäßig, ob auf GitHub eine neue Version erschienen ist. Updates kommen von github.com/xNeophytex/MovieLibrary/releases.</p>
+      </div>
+
+      <div class="panel">
         <h2>Nutzerprofile</h2>
         <p class="panel-text">Jedes Profil hat eigenen Fortschritt, Verlauf, Favoriten, Merkzettel, Wiedergabegeschwindigkeit und Merkposition. Mit einer PIN (4 bis 8 Ziffern) lässt sich ein Profil schützen. Über die Altersfreigabe (FSK) siehst du in einem Profil nur Titel bis zur gewählten Freigabe; Titel ohne bekannte Freigabe werden dann ausgeblendet.</p>
         <div class="profile-list">
@@ -1432,6 +1480,159 @@
   function updateEnrichLine() {
     const el = $('#enrich-line');
     if (el) el.innerHTML = enrichProgressHtml(state.enrich);
+  }
+
+  // ---------- Sprache & Updates ----------
+
+  async function applyLanguage(setting, notifyBackend = true) {
+    const lang = window.I18N ? window.I18N.setSetting(setting || 'system') : 'de';
+    if (notifyBackend) {
+      try { await invoke('set_language', { lang }); } catch { /* egal */ }
+    }
+    return lang;
+  }
+
+  function updateMode() { return state.settings.updateMode === 'auto' ? 'auto' : 'manual'; }
+
+  function updateStatusText() {
+    const u = state.update;
+    switch (u.status) {
+      case 'checking': return 'Suche nach Updates …';
+      case 'uptodate': return `Du hast die neueste Version (${state.appInfo.version || u.latestVersion || ''}).`;
+      case 'available': return `Update verfügbar: Version ${u.latestVersion}`;
+      case 'downloading':
+        return u.percent == null
+          ? `Update ${u.latestVersion} wird heruntergeladen und installiert …`
+          : `Update ${u.latestVersion} wird heruntergeladen … ${u.percent} %`;
+      case 'installing': return `Update ${u.latestVersion} wird installiert, die App startet neu …`;
+      case 'error': return u.error || 'Noch nicht geprüft.';
+      default: return 'Noch nicht geprüft.';
+    }
+  }
+
+  function renderUpdateBanner() {
+    const el = $('#update-banner');
+    if (!el) return;
+    const u = state.update;
+    if (u.installing || u.status === 'downloading' || u.status === 'installing') {
+      el.innerHTML = `<div class="update-banner-text"><span class="spinner update-spinner"></span><span>${esc(updateStatusText())}</span></div>`;
+      el.classList.remove('hidden');
+      return;
+    }
+    if (u.available && u.status === 'available' && u.dismissedVersion !== u.latestVersion) {
+      el.innerHTML = `<div class="update-banner-text"><svg viewBox="0 0 24 24"><path d="M12 4v11"/><polyline points="7.5 10.5 12 15 16.5 10.5"/><path d="M5 19.5h14"/></svg><span>Update verfügbar: Version ${esc(u.latestVersion)}</span></div>
+        <div class="update-banner-actions">
+          <button class="btn btn-primary btn-sm" type="button" data-action="update-install">Jetzt installieren</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="update-dismiss">Später</button>
+        </div>`;
+      el.classList.remove('hidden');
+      return;
+    }
+    el.classList.add('hidden');
+    el.innerHTML = '';
+  }
+
+  function syncUpdateUi() {
+    const st = $('#update-status');
+    if (st) st.innerHTML = `<span>${esc(updateStatusText())}</span>`;
+    const checkBtn = $('#update-check-btn');
+    if (checkBtn) checkBtn.disabled = state.update.checking || state.update.installing;
+    const installBtn = $('#update-install-btn');
+    if (installBtn) {
+      const show = state.update.available && state.update.status === 'available' && !state.update.installing;
+      installBtn.classList.toggle('hidden', !show);
+    }
+    renderUpdateBanner();
+  }
+
+  async function checkForUpdate(opts = {}) {
+    const u = state.update;
+    if (u.checking || u.installing) return;
+    u.checking = true;
+    u.status = 'checking';
+    u.error = null;
+    syncUpdateUi();
+    let res = null;
+    let err = null;
+    try {
+      res = await invoke('check_update');
+    } catch (e) {
+      err = (e && e.message) ? String(e.message) : String(e);
+    }
+    u.checking = false;
+    u.lastCheckAt = Date.now();
+    if (err) {
+      u.status = 'error';
+      u.error = err;
+      if (opts.manual) toast(err, 'error');
+      syncUpdateUi();
+      return;
+    }
+    u.latestVersion = (res && res.latestVersion) || '';
+    u.available = !!(res && res.available);
+    u.downloadUrl = (res && res.downloadUrl) || '';
+    u.size = (res && res.size) || 0;
+    u.error = null;
+    if (u.available) {
+      u.status = 'available';
+      if (updateMode() === 'auto') {
+        syncUpdateUi();
+        await installUpdate();
+        return;
+      }
+      if (opts.manual) toast(`Update verfügbar: Version ${u.latestVersion}`, 'info');
+    } else {
+      u.status = 'uptodate';
+      if (opts.manual) toast(`Du hast die neueste Version (${(res && res.currentVersion) || state.appInfo.version || ''}).`, 'success');
+    }
+    syncUpdateUi();
+  }
+
+  async function installUpdate() {
+    const u = state.update;
+    if (u.installing || !u.latestVersion || !u.downloadUrl) return;
+    u.installing = true;
+    u.status = 'downloading';
+    u.percent = null;
+    u.error = null;
+    syncUpdateUi();
+    try {
+      await invoke('install_update', { version: u.latestVersion, url: u.downloadUrl, size: u.size || 0 });
+      u.status = 'installing';
+      syncUpdateUi();
+    } catch (e) {
+      u.installing = false;
+      u.status = 'available';
+      const msg = (e && e.message) ? String(e.message) : String(e);
+      u.error = msg;
+      toast(msg, 'error');
+      syncUpdateUi();
+    }
+  }
+
+  function setupUpdateEvents() {
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.event) return;
+      window.__TAURI__.event.listen('update-progress', (ev) => {
+        const p = (ev && ev.payload) || {};
+        const u = state.update;
+        if (!u.installing) return;
+        const total = Number(p.total) || 0;
+        if (total > 0) u.percent = Math.min(100, Math.round((Number(p.downloaded) || 0) / total * 100));
+        // Nur die Prozenttexte aktualisieren, damit der Spinner nicht bei jedem Fortschritt neu startet.
+        const txt = updateStatusText();
+        const st = document.querySelector('#update-status span');
+        if (st) st.textContent = txt;
+        const bt = document.querySelector('#update-banner .update-banner-text > span:last-child');
+        if (bt) bt.textContent = txt;
+      });
+    } catch { /* egal */ }
+  }
+
+  function initUpdates() {
+    setupUpdateEvents();
+    setTimeout(() => { checkForUpdate({ auto: true }); }, 2500);
+    setInterval(() => { checkForUpdate({ auto: true }); }, 3 * 60 * 60 * 1000);
   }
 
   // ---------- Navigation ----------
@@ -2825,6 +3026,7 @@
           const res = await invoke('restore_database');
           if (!res) break;
           state.settings = res;
+          await applyLanguage(state.settings.lang || 'system');
           state.unlockedProfiles.clear();
           state.stats = null;
           updateProfileSelect();
@@ -3024,6 +3226,16 @@
         await startEnrich(true);
         break;
       }
+      case 'update-check':
+        await checkForUpdate({ manual: true });
+        break;
+      case 'update-install':
+        await installUpdate();
+        break;
+      case 'update-dismiss':
+        state.update.dismissedVersion = state.update.latestVersion;
+        renderUpdateBanner();
+        break;
       case 'open-data':
         try { await invoke('open_data_dir'); } catch (e) { toast(String(e), 'error'); }
         break;
@@ -3270,6 +3482,32 @@
         } catch (err) {
           toast(String(err), 'error');
         }
+      } else if (t.matches('[data-change="lang"]')) {
+        try {
+          state.settings = await invoke('set_settings', { patch: { lang: t.value } });
+        } catch (err) {
+          toast(String(err), 'error');
+          return;
+        }
+        await applyLanguage(state.settings.lang || 'system');
+        // Bibliothek und Seriendetails neu laden, damit Texte aus dem Backend (z. B. Serienstatus) in der neuen Sprache erscheinen.
+        try {
+          state.library = await invoke('get_library');
+          updateNavCounts();
+          if (state.view === 'series' && state.seriesKey) state.seriesDetail = await invoke('get_series', { key: state.seriesKey });
+        } catch { /* egal */ }
+        render();
+        toast('Sprache gespeichert.', 'success');
+      } else if (t.matches('[data-change="update-mode"]')) {
+        try {
+          state.settings = await invoke('set_settings', { patch: { updateMode: t.value } });
+        } catch (err) {
+          toast(String(err), 'error');
+          return;
+        }
+        toast('Update-Verhalten gespeichert.', 'success');
+        render();
+        if (state.settings.updateMode === 'auto') checkForUpdate({ auto: true });
       } else if (t.matches('[data-change="source-recursive"]')) {
         syncSourceInputs();
         const d = state.sourceDialog;
@@ -3385,6 +3623,8 @@
       if (v) v.textContent = 'Version ' + state.appInfo.version;
     } catch { /* egal */ }
     await loadSettings();
+    if (window.I18N) window.I18N.onChange(() => { if (!state.initialized) return; updateProfileSelect(); render(); });
+    await applyLanguage(state.settings.lang || 'system');
     if (START_VIEWS.some((o) => o.id === state.settings.startView)) state.view = state.settings.startView;
     await Promise.all([loadSources(), loadSettings(), refreshEnrichStatus()]);
     updateProfileSelect();
@@ -3394,6 +3634,7 @@
     bindPlayerControls();
     render();
     setupLibraryEvents();
+    initUpdates();
     if (state.settings.startFullscreen) {
       invoke('set_fullscreen', { on: true }).catch(() => {});
     }
