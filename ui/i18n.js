@@ -132,6 +132,7 @@
     '▶ Trailer': '▶ Trailer',
     'Specials': 'Specials',
     'Besetzung': 'Cast',
+    'Besetzung:': 'Cast:',
     'Regie:': 'Director:',
     'Erstellt von:': 'Created by:',
 
@@ -861,8 +862,8 @@
     [/^vor (\d+) (Tag|Tagen)$/, (m, n, w) => `${n} ${w === 'Tag' ? 'day' : 'days'} ago`],
     [/^gerade eben$/, () => 'just now'],
     [/^Ausstrahlung: (.*)$/, (m, d) => `Air date: ${d}`],
-    [/^Erstausstrahlung: (.*)$/, (m, d) => `First aired: ${d}`],
-    [/^Zuletzt ausgestrahlt: (.*)$/, (m, d) => `Last aired: ${d}`],
+    [/^Erstausstrahlung: (.*)$/, (m, d) => `First aired: ${trEn(d)}`],
+    [/^Zuletzt ausgestrahlt: (.*)$/, (m, d) => `Last aired: ${trEn(d)}`],
     [/^⚠ (\d+) (Datei|Dateien) (fehlt|fehlen) – nicht mehr auf der Platte vorhanden\.$/, (m, n, w, v) => `⚠ ${pluralWord(n, w)} ${v === 'fehlt' ? 'is' : 'are'} missing – no longer on disk.`],
     [/^Nächste Folge automatisch$/, () => 'Next episode automatically'],
     [/^Ähnliche (Filme|Serien)$/, (m, w) => `Similar ${w === 'Filme' ? 'movies' : 'shows'}`],
