@@ -118,6 +118,7 @@
     'Neu hinzugekommen': 'Recently Added',
     'Verlauf': 'History',
     'Favoriten, Merkzettel, Neuzugänge und Verlauf': 'Favorites, watchlist, new arrivals and history',
+    'Kategorien, Favoriten, Merkzettel, Neuzugänge und Verlauf': 'Categories, favorites, watchlist, new arrivals and history',
     'Weiterschauen': 'Continue Watching',
     'Heute neu': 'New Today',
     'Zuletzt hinzugefügt': 'Recently Added',
@@ -209,8 +210,8 @@
 
     // Profile
     'Nutzerprofile': 'User profiles',
-    'Jedes Profil hat eigenen Fortschritt, Verlauf, Favoriten, Merkzettel, Wiedergabegeschwindigkeit und Merkposition. Mit einer PIN (4 bis 8 Ziffern) lässt sich ein Profil schützen. Über die Altersfreigabe (FSK) siehst du in einem Profil nur Titel bis zur gewählten Freigabe; Titel ohne bekannte Freigabe werden dann ausgeblendet.':
-      'Each profile has its own progress, history, favorites, watchlist, playback speed and resume position. A PIN (4 to 8 digits) protects a profile. With an age rating (FSK), a profile only shows titles up to the selected rating; titles without a known rating are hidden.',
+    'Jedes Profil hat eigenen Fortschritt, Verlauf, Favoriten, Merkzettel, eigene Kategorien, Wiedergabegeschwindigkeit und Merkposition. Mit einer PIN (4 bis 8 Ziffern) lässt sich ein Profil schützen. Über die Altersfreigabe (FSK) siehst du in einem Profil nur Titel bis zur gewählten Freigabe; Titel ohne bekannte Freigabe werden dann ausgeblendet.':
+      'Each profile has its own progress, history, favorites, watchlist, categories, playback speed and resume position. A PIN (4 to 8 digits) protects a profile. With an age rating (FSK), a profile only shows titles up to the selected rating; titles without a known rating are hidden.',
     'Aktiv': 'Active',
     'Mit PIN geschützt': 'Protected by PIN',
     'Altersfreigabe: nur Titel bis FSK': 'Age rating: only titles up to FSK',
@@ -245,7 +246,7 @@
     // Einstellungen
     'Allgemein': 'General',
     'Verwaltung': 'Management',
-    'Wiedergabe, Profile, Metadaten und Daten': 'Playback, profiles, metadata and data',
+    'Wiedergabe, Profile, Kategorien, Metadaten und Daten': 'Playback, profiles, categories, metadata and data',
     'Ordner und NAS verwalten': 'Manage folders and NAS',
     'Speicher, größte und doppelte Filme': 'Storage, largest and duplicate movies',
     'Seite beim Öffnen': 'Page on startup',
@@ -487,6 +488,10 @@
     'Ordner mit Filmen und Serien wählen': 'Choose a folder with movies and shows',
     'NAS-Adresse': 'NAS address',
     'z. B. 192.168.1.50 oder nas.local': 'e.g. 192.168.1.50 or nas.local',
+    'Im Netzwerk suchen': 'Search network',
+    'Suche im Netzwerk …': 'Searching network …',
+    'Gefundene Geräte (wählen):': 'Found devices (choose):',
+    'Keine SMB-Geräte im Netzwerk gefunden. Läuft das Gerät im gleichen Netzwerk?': 'No SMB devices found on the network. Is the device on the same network?',
     'Benutzername': 'User name',
     'z. B. Benutzer': 'e.g. User',
     'Passwort': 'Password',
@@ -646,6 +651,38 @@
     'Französisch': 'French',
     'Spanisch': 'Spanish',
     'Türkisch': 'Turkish',
+
+    // Kategorien
+    'Kategorien': 'Categories',
+    'Neue Kategorie': 'New category',
+    'Kategorie-Name': 'Category name',
+    'Kategorie umbenennen': 'Rename category',
+    'Kategorie löschen?': 'Delete category?',
+    'Kategorie löschen': 'Delete category',
+    'Kategorie angelegt.': 'Category created.',
+    'Kategorie umbenannt.': 'Category renamed.',
+    'Kategorie gelöscht.': 'Category deleted.',
+    'Neue Kategorie, z. B. Kinder': 'New category, e.g. Kids',
+    'Neuer Name für die Kategorie:': 'New category name:',
+    'Alle Kategorien': 'All categories',
+    '‹ Alle Kategorien': '‹ All categories',
+    'Noch keine Kategorien': 'No categories yet',
+    'Kategorien legst du in den Einstellungen an. Ordne Titel über „Kategorien“ im Film- oder Serien-Detail zu.': 'Create categories in Settings. Assign titles via “Categories” in the movie or show details.',
+    'Kategorien sind eigene Listen für Filme und Serien, z. B. „Kinder“ oder „Action“. Ordne Titel über „Kategorien“ im Film- oder Serien-Detail zu. Neue Kategorien legst du hier an; in „Meine Listen“ werden sie nur angezeigt.': 'Categories are your own lists for movies and shows, e.g. “Kids” or “Action”. Assign titles via “Categories” in the movie or show details. Create new categories here; in “My Lists” they are only shown.',
+    'Noch keine Kategorien.': 'No categories yet.',
+    'Anzeige in „Meine Listen“': 'View in “My Lists”',
+    'Anzeige in Meine Listen': 'View in My Lists',
+    'Liste': 'List',
+    'Kacheln': 'Tiles',
+    'Noch keine Titel in dieser Kategorie': 'No titles in this category yet',
+    'Ordne Filme und Serien über „Kategorien“ im Film- oder Serien-Detail zu.': 'Assign movies and shows via “Categories” in the movie or show details.',
+    'Keine Kategorien vorhanden. Lege unten eine neue an.': 'No categories yet. Create a new one below.',
+    'Wähle eine oder mehrere Kategorien für diesen Titel.': 'Choose one or more categories for this title.',
+    'Bitte einen Namen für die Kategorie angeben.': 'Please enter a category name.',
+    'Kategorie wurde nicht gefunden.': 'Category was not found.',
+    'Titel wurde nicht gefunden.': 'Title was not found.',
+    'Mehr als 50 Kategorien pro Profil sind nicht möglich.': 'At most 50 categories per profile.',
+    'Favoriten, Merkzettel, Kategorien, Neuzugänge und Verlauf': 'Favorites, watchlist, categories, new additions and history',
   };
 
   const DICT = new Map(Object.entries(EN));
@@ -673,6 +710,7 @@
   const PREFIX_EN = {
     'Bibliothek konnte nicht geladen werden: ': 'Could not load library: ',
     'Speicherorte konnten nicht geladen werden: ': 'Could not load locations: ',
+    'Suche im Netzwerk fehlgeschlagen: ': 'Network search failed: ',
     'Serie konnte nicht geladen werden: ': 'Could not load show: ',
     'Übersicht konnte nicht geladen werden: ': 'Could not load overview: ',
     'Aktualisieren fehlgeschlagen: ': 'Refresh failed: ',
@@ -704,6 +742,11 @@
     'Favorit konnte nicht entfernt werden: ': 'Could not remove favorite: ',
     'Merkzettel konnte nicht gespeichert werden: ': 'Could not save watchlist: ',
     'Merkzettel konnte nicht geändert werden: ': 'Could not change watchlist: ',
+    'Kategorie konnte nicht angelegt werden: ': 'Could not create category: ',
+    'Kategorie konnte nicht umbenannt werden: ': 'Could not rename category: ',
+    'Kategorie konnte nicht gelöscht werden: ': 'Could not delete category: ',
+    'Kategorie konnte nicht gespeichert werden: ': 'Could not save category: ',
+    'Kategorie konnte nicht geändert werden: ': 'Could not change category: ',
     'Zurücksetzen fehlgeschlagen: ': 'Reset failed: ',
     'Profil konnte nicht angelegt werden: ': 'Could not create profile: ',
     'Film konnte nicht entfernt werden: ': 'Could not remove movie: ',
@@ -769,6 +812,17 @@
   }
 
   const RULES = [
+    // ---------- Kategorien ----------
+    [/^(\d+) (Kategorie|Kategorien)$/, (m, n, w) => `${n} ${String(n) === '1' ? 'category' : 'categories'}`],
+    [/^(\d+) (Eintrag|Einträge) in dieser Kategorie$/, (m, n, w) => `${pluralWord(n, w)} in this category`],
+    [/^Kategorien für „(.+)“$/, (m, t) => `Categories for “${t}”`],
+    [/^Die Kategorie „(.+)“ gibt es schon\.$/, (m, n) => `A category named “${n}” already exists.`],
+    [/^Kategorie „(.+)“ angelegt und zugeordnet\.$/, (m, n) => `Category “${n}” created and assigned.`],
+    [/^Kategorie „(.+)“ angelegt\.$/, (m, n) => `Category “${n}” created.`],
+    [/^Kategorie „(.+)“ gelöscht\.$/, (m, n) => `Category “${n}” deleted.`],
+    [/^Zu „(.+)“ hinzugefügt\.$/, (m, n) => `Added to “${n}”.`],
+    [/^Aus „(.+)“ entfernt\.$/, (m, n) => `Removed from “${n}”.`],
+    [/^„(.+)“ wird gelöscht\. Die Filme und Serien bleiben in der Bibliothek\.$/, (m, n) => `“${n}” will be deleted. The movies and shows stay in the library.`],
     // ---------- Fehlermeldungen / Präfixe ----------
     [/^GitHub antwortet mit Fehler (\d+)\.$/, (m, c) => `GitHub returned error ${c}.`],
     [/^TMDB antwortet mit Fehler (\d+)\.$/, (m, c) => `TMDB returned error ${c}.`],
@@ -828,7 +882,7 @@
     [/^Profil gewechselt: (.*)$/, (m, n) => `Profile switched: ${n}`],
     [/^Profil „(.*)“ angelegt\.$/, (m, n) => `Profile “${n}” created.`],
     [/^Profil „(.*)“ gelöscht\.$/, (m, n) => `Profile “${n}” deleted.`],
-    [/^„(.*)“ und alle Fortschritte, Favoriten und Merkzettel dieses Profils werden gelöscht\.$/, (m, n) => `“${n}” and all progress, favorites and watchlist of this profile will be deleted.`],
+    [/^„(.*)“ und alle Fortschritte, Favoriten, Merkzettel und Kategorien dieses Profils werden gelöscht\.$/, (m, n) => `“${n}” and all progress, favorites, watchlist and categories of this profile will be deleted.`],
     [/^„(.*)“ wird aus der Bibliothek entfernt\. Die Dateien auf dem Gerät oder NAS bleiben unberührt\.$/, (m, n) => `“${n}” will be removed from the library. The files on the device or NAS stay untouched.`],
     [/^„(.*)“ wird endgültig von der Festplatte gelöscht und aus der Bibliothek entfernt\. Die anderen Kopien bleiben erhalten\.$/, (m, n) => `“${n}” will be permanently deleted from disk and removed from the library. The other copies stay.`],
     [/^„(.*)“ wird in den Windows-Papierkorb verschoben und aus der Bibliothek entfernt\. Die anderen Kopien bleiben erhalten\.$/, (m, n) => `“${n}” will be moved to the Windows Recycle Bin and removed from the library. The other copies stay.`],

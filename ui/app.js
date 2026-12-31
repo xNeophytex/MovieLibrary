@@ -23,6 +23,7 @@
   const HEART_ICON = '<svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.1C1.3 7.9 3.6 4.5 7 4.5c2 0 3.6 1.1 5 2.9 1.4-1.8 3-2.9 5-2.9 3.4 0 5.7 3.4 4.3 6.9-1.8 4.5-9.3 9.1-9.3 9.1z"/></svg>';
   const BOOKMARK_ICON = '<svg viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-3.6L6 20V5a1 1 0 0 1 1-1z"/></svg>';
   const X_ICON = '<svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+  const TAG_ICON = '<svg viewBox="0 0 24 24"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>';
 
   const START_VIEWS = [
     { id: 'discover', label: 'Entdecken' },
@@ -46,12 +47,12 @@
     personName: '',
     personBack: 'movies',
     search: '',
-    listsTab: 'favorites', settingsTab: 'general',
+    listsTab: 'categories', settingsTab: 'general', categoryId: null, catDialog: null,
     library: { movies: [], series: [], continue: [], history: [], missing: [], collections: [], newToday: [], calendar: [], incomplete: { movies: [], series: [], count: 0 }, counts: {} },
     sources: [],
     settings: {
       tmdbKey: '', autoEnrich: true, volume: 100, startView: 'discover',
-      autoPlayNext: true, scanOnStart: false, startFullscreen: false, layout: 'grid', playbackSpeed: 1, activeProfile: 1, profiles: [],
+      autoPlayNext: true, scanOnStart: false, startFullscreen: false, layout: 'grid', categoryView: 'list', playbackSpeed: 1, activeProfile: 1, profiles: [],
       lang: 'system', updateMode: 'manual',
     },
     update: {
@@ -528,6 +529,8 @@
     if (state.player.open) return;
     const activeNav = state.view === 'person' ? '' : state.view === 'fixlist' ? 'settings' : state.view;
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.nav === activeNav));
+    const gear = $('#settings-btn');
+    if (gear) gear.classList.toggle('active', state.view === 'settings' || state.view === 'fixlist');
     const view = $('#view');
     switch (state.view) {
       case 'discover': view.innerHTML = renderDiscover(); break;
@@ -738,6 +741,7 @@
     const allWatched = localEps.length > 0 && watchedCount === localEps.length;
     const favBtn = `<button class="btn btn-ghost btn-lg ${s.fav ? 'is-fav' : ''}" type="button" data-action="fav" data-kind="series" data-ref="${esc(s.key)}" data-on="${s.fav ? '1' : '0'}" data-modal="detail">${HEART_ICON} Favorit</button>`;
     const wlBtn = `<button class="btn btn-ghost btn-lg ${s.wl ? 'is-wl' : ''}" type="button" data-action="toggle-watchlist" data-kind="series" data-ref="${esc(s.key)}" data-on="${s.wl ? '1' : '0'}">${BOOKMARK_ICON} ${s.wl ? 'Gemerkt' : 'Merken'}</button>`;
+    const catBtn = `<button class="btn btn-ghost btn-lg" type="button" data-action="open-cats" data-kind="series" data-ref="${esc(s.key)}" data-title="${esc(s.title)}">${TAG_ICON} Kategorien</button>`;
     const trailerBtn = s.trailer ? `<button class="btn btn-ghost btn-lg" type="button" data-action="play-trailer" data-key="${esc(s.trailer)}" data-title="${esc(s.title)}">▶ Trailer</button>` : '';
     const anyProgress = localEps.some((e) => e.progress && (e.progress.watched || e.progress.position > 0));
     const markAllBtn = localEps.length && !allWatched ? `<button class="btn btn-ghost btn-lg" type="button" data-action="set-series-watched" data-key="${esc(s.key)}" data-watched="1">Serie als gesehen</button>` : '';
@@ -774,6 +778,7 @@
             ${d.nextUp ? `<button class="btn btn-primary btn-lg" type="button" data-action="play-item" data-id="${d.nextUp.itemId}">${PLAY_ICON}<span>${esc(nextUpLabel(s, d.nextUp))}</span></button>` : ''}
             ${favBtn}
             ${wlBtn}
+            ${catBtn}
             ${trailerBtn}
             ${randomEpBtn}
             ${coverBtns}
@@ -804,18 +809,19 @@
   }
 
   function renderLists() {
-    const tabsDef = [['favorites', 'Favoriten'], ['watchlist', 'Merkzettel'], ['recent', 'Neu hinzugekommen'], ['history', 'Verlauf']];
-    const tab = tabsDef.some(([id]) => id === state.listsTab) ? state.listsTab : 'favorites';
+    const tabsDef = [['categories', 'Kategorien'], ['favorites', 'Favoriten'], ['watchlist', 'Merkzettel'], ['recent', 'Neu hinzugekommen'], ['history', 'Verlauf']];
+    const tab = tabsDef.some(([id]) => id === state.listsTab) ? state.listsTab : 'categories';
     const lib = state.library;
     const counts = {
       favorites: lib.movies.filter((m) => m.fav).length + lib.series.filter((s) => s.fav).length,
       watchlist: lib.movies.filter((m) => m.wl).length + lib.series.filter((s) => s.wl).length,
+      categories: (lib.categories || []).length,
       recent: lib.movies.length + lib.series.length,
       history: (lib.history || []).length,
     };
     const tabBar = `<div class="tabs" role="tablist" aria-label="Meine Listen">${tabsDef.map(([id, label]) => `<button class="tab ${tab === id ? 'active' : ''}" type="button" role="tab" aria-selected="${tab === id}" data-action="lists-tab" data-tab="${id}"><span>${label}</span><em class="tab-count">${counts[id]}</em></button>`).join('')}</div>`;
-    const body = tab === 'watchlist' ? renderWatchlist() : tab === 'recent' ? renderRecent() : tab === 'history' ? renderHistory() : renderFavorites();
-    return `<div class="view-head"><div><h1 class="view-title">Meine Listen</h1><p class="view-sub">Favoriten, Merkzettel, Neuzugänge und Verlauf</p></div></div>${tabBar}${body}`;
+    const body = tab === 'watchlist' ? renderWatchlist() : tab === 'favorites' ? renderFavorites() : tab === 'recent' ? renderRecent() : tab === 'history' ? renderHistory() : renderCategories();
+    return `<div class="view-head"><div><h1 class="view-title">Meine Listen</h1><p class="view-sub">Kategorien, Favoriten, Merkzettel, Neuzugänge und Verlauf</p></div></div>${tabBar}${body}`;
   }
 
   function renderFavorites() {
@@ -844,6 +850,170 @@
     if (ws.length) html += `<section class="section"><div class="section-head"><h2 class="section-title">Serien</h2><span class="section-sub">${ws.length}</span></div><div class="${gridClass()}">${ws.map(seriesCard).join('')}</div></section>`;
     if (wm.length) html += `<section class="section"><div class="section-head"><h2 class="section-title">Filme</h2><span class="section-sub">${wm.length}</span></div><div class="${gridClass()}">${wm.map(movieCard).join('')}</div></section>`;
     return html;
+  }
+
+  function categoryById(id) {
+    return (state.library.categories || []).find((c) => c.id === Number(id)) || null;
+  }
+
+  function categoryCount(c) {
+    return state.library.movies.filter((m) => (m.cats || []).includes(c.id)).length + state.library.series.filter((s) => (s.cats || []).includes(c.id)).length;
+  }
+
+  function renderCategories() {
+    const cats = (state.library.categories || []).slice().sort((a, b) => a.name.localeCompare(b.name, sortLocale(), { sensitivity: 'base' }));
+    const current = state.categoryId ? categoryById(state.categoryId) : null;
+    if (current) return renderCategoryContents(current);
+    let html = listToolbarHtml(`${cats.length} ${cats.length === 1 ? 'Kategorie' : 'Kategorien'}`);
+    if (!cats.length) {
+      return html + `<div class="empty"><div class="empty-icon">${TAG_ICON}</div><h2>Noch keine Kategorien</h2><p>Kategorien legst du in den Einstellungen an. Ordne Titel über „Kategorien“ im Film- oder Serien-Detail zu.</p></div>`;
+    }
+    if (state.settings.categoryView === 'tiles') {
+      const tiles = cats.map((c) => {
+        const count = categoryCount(c);
+        return `<button class="category-tile" type="button" data-action="category-open" data-id="${c.id}">
+          <span class="category-tile-icon">${TAG_ICON}</span>
+          <span class="category-tile-name">${esc(c.name)}</span>
+          <span class="category-tile-count">${count} ${count === 1 ? 'Eintrag' : 'Einträge'}</span>
+        </button>`;
+      }).join('');
+      return html + `<div class="category-tiles">${tiles}</div>`;
+    }
+    const rows = cats.map((c) => {
+      const count = categoryCount(c);
+      return `<div class="category-row">
+        <button class="category-open" type="button" data-action="category-open" data-id="${c.id}">
+          <span class="category-name">${esc(c.name)}</span>
+          <span class="muted small">${count} ${count === 1 ? 'Eintrag' : 'Einträge'}</span>
+        </button>
+      </div>`;
+    }).join('');
+    return html + `<div class="category-list">${rows}</div>`;
+  }
+
+  function renderCategoriesSettings() {
+    const cats = (state.library.categories || []).slice().sort((a, b) => a.name.localeCompare(b.name, sortLocale(), { sensitivity: 'base' }));
+    const tiles = state.settings.categoryView === 'tiles';
+    const rows = cats.map((c) => {
+      const count = categoryCount(c);
+      return `<div class="category-row">
+        <span class="category-open is-static">
+          <span class="category-name">${esc(c.name)}</span>
+          <span class="muted small">${count} ${count === 1 ? 'Eintrag' : 'Einträge'}</span>
+        </span>
+        <div class="category-btns">
+          <button class="btn btn-ghost btn-sm" type="button" data-action="category-rename" data-id="${c.id}" data-name="${esc(c.name)}">Umbenennen</button>
+          <button class="btn btn-ghost btn-danger-ghost btn-sm" type="button" data-action="category-delete" data-id="${c.id}" data-name="${esc(c.name)}">Löschen</button>
+        </div>
+      </div>`;
+    }).join('');
+    return `<div class="panel">
+      <h2>Kategorien</h2>
+      <p class="panel-text">Kategorien sind eigene Listen für Filme und Serien, z. B. „Kinder“ oder „Action“. Ordne Titel über „Kategorien“ im Film- oder Serien-Detail zu. Neue Kategorien legst du hier an; in „Meine Listen“ werden sie nur angezeigt.</p>
+      <div class="inline-field">
+        <input id="category-new-name" class="plain-input" type="text" maxlength="40" placeholder="Neue Kategorie, z. B. Kinder" autocomplete="off">
+        <button class="btn btn-primary" type="button" data-action="category-create">Anlegen</button>
+      </div>
+      ${cats.length ? `<div class="category-list" style="margin-top:12px">${rows}</div>` : '<p class="muted small" style="margin-top:12px">Noch keine Kategorien.</p>'}
+      <div class="field" style="margin-top:16px">
+        <label>Anzeige in „Meine Listen“</label>
+        <div class="view-toggle text-toggle" role="group" aria-label="Anzeige in Meine Listen">
+          <button type="button" class="${tiles ? '' : 'active'}" data-action="set-category-view" data-view="list">Liste</button>
+          <button type="button" class="${tiles ? 'active' : ''}" data-action="set-category-view" data-view="tiles">Kacheln</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderCategoryContents(cat) {
+    const movies = state.library.movies.filter((m) => (m.cats || []).includes(cat.id) && matchesSearch(movieSearchText(m))).sort(byTitle);
+    const series = state.library.series.filter((s) => (s.cats || []).includes(cat.id) && matchesSearch(seriesSearchText(s))).sort(byTitle);
+    const count = movies.length + series.length;
+    let html = `<button class="back-link" type="button" data-action="category-back">‹ Alle Kategorien</button>
+      <div class="view-head"><div><h1 class="view-title">${esc(cat.name)}</h1><p class="view-sub">${count} ${count === 1 ? 'Eintrag' : 'Einträge'} in dieser Kategorie</p></div></div>`;
+    if (!count) {
+      return html + `<div class="empty"><h2>Noch keine Titel in dieser Kategorie</h2><p>Ordne Filme und Serien über „Kategorien“ im Film- oder Serien-Detail zu.</p></div>`;
+    }
+    if (series.length) html += `<section class="section"><div class="section-head"><h2 class="section-title">Serien</h2><span class="section-sub">${series.length}</span></div><div class="${gridClass()}">${series.map(seriesCard).join('')}</div></section>`;
+    if (movies.length) html += `<section class="section"><div class="section-head"><h2 class="section-title">Filme</h2><span class="section-sub">${movies.length}</span></div><div class="${gridClass()}">${movies.map(movieCard).join('')}</div></section>`;
+    return html;
+  }
+
+  function catContext() {
+    const d = state.catDialog;
+    if (!d) return null;
+    if (d.kind === 'movie') {
+      const m = state.library.movies.find((x) => String(x.id) === String(d.ref));
+      return m ? { ...d, cats: m.cats || [] } : d;
+    }
+    const s = state.library.series.find((x) => x.key === d.ref);
+    return s ? { ...d, cats: s.cats || [] } : d;
+  }
+
+  function renderCatDialog() {
+    const d = state.catDialog;
+    const panel = $('#cat-panel');
+    if (!d || !panel) return;
+    const cats = (state.library.categories || []).slice().sort((a, b) => a.name.localeCompare(b.name, sortLocale(), { sensitivity: 'base' }));
+    const ctx = catContext();
+    const on = new Set(ctx && ctx.cats ? ctx.cats.map(Number) : []);
+    const list = cats.length
+      ? `<div class="cat-list">${cats.map((c) => `<button class="cat-option ${on.has(c.id) ? 'is-on' : ''}" type="button" data-action="cat-toggle" data-id="${c.id}" aria-pressed="${on.has(c.id) ? 'true' : 'false'}"><span>${esc(c.name)}</span><span class="cat-check">${on.has(c.id) ? '✓' : '+'}</span></button>`).join('')}</div>`
+      : '<p class="cat-dialog-sub">Keine Kategorien vorhanden. Lege unten eine neue an.</p>';
+    panel.innerHTML = `
+      <h2 class="cat-dialog-title" id="cat-title">Kategorien für „${esc(d.title || '')}“</h2>
+      <p class="cat-dialog-sub">Wähle eine oder mehrere Kategorien für diesen Titel.</p>
+      ${list}
+      <div class="cat-new"><input id="cat-new-name" class="plain-input" type="text" maxlength="40" placeholder="Neue Kategorie, z. B. Kinder" autocomplete="off"><button class="btn btn-primary" type="button" data-action="cat-create">Anlegen</button></div>
+      <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-close="cat">Schließen</button></div>`;
+  }
+
+  function openCatDialog(kind, ref, title) {
+    state.catDialog = { kind, ref: String(ref), title: title || '' };
+    renderCatDialog();
+    const modal = $('#cat-modal');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  async function toggleCategoryItem(categoryId, kind, ref, on) {
+    const cat = categoryById(categoryId);
+    try {
+      await invoke('category_toggle_item', { categoryId: Number(categoryId), kind, reference: String(ref), on });
+    } catch (e) {
+      toast(String(e), 'error');
+      return;
+    }
+    await loadLibrary();
+    if (kind === 'series' && state.view === 'series' && state.seriesKey) await loadSeriesDetail(state.seriesKey);
+    if (kind === 'movie' && state.detailItem) {
+      const upd = state.library.movies.find((x) => x.id === state.detailItem.id);
+      if (upd) openDetail(upd);
+    }
+    if (state.catDialog) renderCatDialog();
+    if (cat) toast(on ? `Zu „${cat.name}“ hinzugefügt.` : `Aus „${cat.name}“ entfernt.`, 'success');
+  }
+
+  async function createCategoryFromDialog() {
+    const d = state.catDialog;
+    if (!d) return;
+    const input = $('#cat-new-name');
+    const name = input ? input.value.trim() : '';
+    if (!name) { toast('Bitte einen Namen für die Kategorie angeben.', 'error'); return; }
+    let id;
+    try {
+      id = await invoke('category_create', { name });
+    } catch (e) {
+      toast(String(e), 'error');
+      return;
+    }
+    try {
+      await invoke('category_toggle_item', { categoryId: Number(id), kind: d.kind, reference: String(d.ref), on: true });
+      toast(`Kategorie „${name}“ angelegt und zugeordnet.`, 'success');
+    } catch (e) {
+      toast(String(e), 'error');
+    }
+    await loadLibrary();
+    renderCatDialog();
   }
 
   function renderRecent() {
@@ -1317,7 +1487,7 @@
     const srcCount = (state.sources || []).length;
     const tabsDef = [['general', 'Allgemein'], ['sources', 'Speicherorte'], ['stats', 'Verwaltung']];
     const subs = {
-      general: 'Wiedergabe, Profile, Metadaten und Daten',
+      general: 'Wiedergabe, Profile, Kategorien, Metadaten und Daten',
       sources: 'Ordner und NAS verwalten',
       stats: 'Speicher, größte und doppelte Filme',
     };
@@ -1367,6 +1537,8 @@
         </div>
       </div>
 
+      ${renderCategoriesSettings()}
+
       <div class="panel">
         <h2>Updates</h2>
         <p class="panel-text">Aktuelle Version: <strong>${esc(info.version || '')}</strong></p>
@@ -1387,7 +1559,7 @@
 
       <div class="panel">
         <h2>Nutzerprofile</h2>
-        <p class="panel-text">Jedes Profil hat eigenen Fortschritt, Verlauf, Favoriten, Merkzettel, Wiedergabegeschwindigkeit und Merkposition. Mit einer PIN (4 bis 8 Ziffern) lässt sich ein Profil schützen. Über die Altersfreigabe (FSK) siehst du in einem Profil nur Titel bis zur gewählten Freigabe; Titel ohne bekannte Freigabe werden dann ausgeblendet.</p>
+        <p class="panel-text">Jedes Profil hat eigenen Fortschritt, Verlauf, Favoriten, Merkzettel, eigene Kategorien, Wiedergabegeschwindigkeit und Merkposition. Mit einer PIN (4 bis 8 Ziffern) lässt sich ein Profil schützen. Über die Altersfreigabe (FSK) siehst du in einem Profil nur Titel bis zur gewählten Freigabe; Titel ohne bekannte Freigabe werden dann ausgeblendet.</p>
         <div class="profile-list">
           ${profiles.map((p) => `<div class="profile-row ${p.active ? 'is-active' : ''}">
             <div class="profile-name"><strong>${esc(p.name)}</strong>${p.active ? '<span class="chip chip-ok">Aktiv</span>' : ''}${p.hasPin ? '<span class="chip" title="Mit PIN geschützt">PIN</span>' : ''}${p.maxAge != null ? `<span class="chip chip-age" title="Altersfreigabe: nur Titel bis FSK ${p.maxAge}">FSK ${p.maxAge}</span>` : ''}</div>
@@ -1658,6 +1830,7 @@
     }
     state.seriesKey = null;
     state.seriesDetail = null;
+    if (view === 'lists') state.categoryId = null;
     if (view === 'series' && opts.key) state.seriesKey = opts.key;
     const main = $('#main');
     if (main) main.scrollTop = 0;
@@ -1862,6 +2035,7 @@
           <button class="btn btn-primary btn-lg" type="button" data-action="play-item" data-id="${m.id}">${PLAY_ICON}<span>${continueLabel}</span></button>
           <button class="btn btn-ghost btn-lg ${m.fav ? 'is-fav' : ''}" type="button" data-action="fav" data-kind="movie" data-ref="${m.id}" data-on="${m.fav ? '1' : '0'}" data-modal="detail">${HEART_ICON}<span>Favorit</span></button>
           <button class="btn btn-ghost btn-lg ${m.wl ? 'is-wl' : ''}" type="button" data-action="toggle-watchlist" data-kind="movie" data-ref="${m.id}" data-on="${m.wl ? '1' : '0'}" data-modal="detail">${BOOKMARK_ICON}<span>${m.wl ? 'Gemerkt' : 'Merken'}</span></button>
+          <button class="btn btn-ghost btn-lg" type="button" data-action="open-cats" data-kind="movie" data-ref="${m.id}" data-title="${esc(m.title)}">${TAG_ICON}<span>Kategorien</span></button>
           ${m.trailer ? `<button class="btn btn-ghost btn-lg" type="button" data-action="play-trailer" data-key="${esc(m.trailer)}" data-title="${esc(m.title)}">▶ Trailer</button>` : ''}
           <button class="btn btn-ghost btn-lg" type="button" data-action="pick-cover" data-kind="movie" data-ref="${m.id}">Eigenes Cover wählen</button>
           ${m.customCover ? `<button class="btn btn-ghost btn-lg" type="button" data-action="remove-cover" data-kind="movie" data-ref="${m.id}">Eigenes Cover entfernen</button>` : ''}
@@ -1936,6 +2110,7 @@
     const modal = $(`#${what}-modal`);
     if (modal) modal.classList.add('hidden');
     if (what === 'detail') state.detailItem = null;
+    if (what === 'cat') { state.catDialog = null; const panel = $('#cat-panel'); if (panel) panel.innerHTML = ''; }
     if (what === 'source') state.sourceDialog = null;
     if (what === 'meta') state.metaDialog = null;
     if (what === 'pin') closePinModal();
@@ -2003,6 +2178,8 @@
   async function switchProfileTo(id, pin) {
     state.settings = await invoke('set_profile', { id: Number(id), pin: pin || null });
     state.unlockedProfiles.add(Number(id));
+    closeModal('cat');
+    state.categoryId = null;
     updateProfileSelect();
     const p = (state.settings.profiles || []).find((x) => x.active);
     toast(`Profil gewechselt: ${p ? p.name : ''}`.trim(), 'success');
@@ -2160,6 +2337,10 @@
         connectMsg: null,
         error: null,
         busy: false,
+        discovering: false,
+        foundHosts: [],
+        hostMsg: null,
+        hostMsgError: false,
       };
     }
     renderSourceDialog();
@@ -2233,9 +2414,23 @@
         </div>
         <small>Wähle einen Ordner mit Filmen und/oder Serien.</small>
       </div>`;
+    const foundHosts = (d.foundHosts || []);
+    const hostMsg = d.hostMsg
+      ? (d.hostMsgError
+        ? `<div class="field span-2"><div class="test-box test-error"><div class="test-head"><strong>${esc(d.hostMsg)}</strong></div></div></div>`
+        : `<div class="field span-2"><small>${esc(d.hostMsg)}</small></div>`)
+      : '';
     const nas = `
       <div class="form-grid">
-        <div class="field"><label for="sd-host">NAS-Adresse <span class="req">*</span></label><input id="sd-host" class="mono" type="text" placeholder="z. B. 192.168.1.50 oder nas.local" value="${esc(d.host)}" spellcheck="false"></div>
+        <div class="field span-2">
+          <label for="sd-host">NAS-Adresse <span class="req">*</span></label>
+          <div class="inline-field">
+            <input id="sd-host" class="mono" type="text" placeholder="z. B. 192.168.1.50 oder nas.local" value="${esc(d.host)}" spellcheck="false">
+            <button class="btn btn-ghost" type="button" data-action="nas-discover" ${(d.discovering || d.busy) ? 'disabled' : ''}>${d.discovering ? 'Suche im Netzwerk …' : 'Im Netzwerk suchen'}</button>
+          </div>
+        </div>
+        ${foundHosts.length ? `<div class="field span-2"><label>Gefundene Geräte (wählen):</label><div class="share-list">${foundHosts.map((h) => `<button class="share-chip ${d.host.trim().toLowerCase() === String(h.host || '').toLowerCase() ? 'active' : ''}" type="button" data-action="nas-pick-host" data-host="${esc(h.host)}">${esc(h.name || h.host)}${h.name && h.name !== h.host ? ` <span class="muted">(${esc(h.host)})</span>` : ''}</button>`).join('')}</div></div>` : ''}
+        ${hostMsg}
         <div class="field"><label for="sd-user">Benutzername <span class="req">*</span></label><input id="sd-user" type="text" placeholder="z. B. Benutzer" value="${esc(d.user)}" autocomplete="off"></div>
         <div class="field"><label for="sd-pass">Passwort</label><input id="sd-pass" type="password" placeholder="Passwort" value="${esc(d.pass)}" autocomplete="off"></div>
         <div class="field"><label>&nbsp;</label><div><button class="btn btn-ghost" type="button" data-action="nas-connect" ${d.busy ? 'disabled' : ''}>Verbinden &amp; Freigaben anzeigen</button></div></div>
@@ -2308,6 +2503,27 @@
     } catch (e) {
       toast(String(e), 'error');
     }
+  }
+
+  async function nasDiscoverAction() {
+    syncSourceInputs();
+    const d = state.sourceDialog;
+    if (!d || d.discovering || d.busy) return;
+    d.discovering = true;
+    d.hostMsg = null;
+    d.hostMsgError = false;
+    renderSourceDialog();
+    try {
+      const res = await invoke('discover_nas');
+      d.foundHosts = (res && Array.isArray(res.hosts)) ? res.hosts : [];
+      if (!d.foundHosts.length) d.hostMsg = 'Keine SMB-Geräte im Netzwerk gefunden. Läuft das Gerät im gleichen Netzwerk?';
+    } catch (e) {
+      d.foundHosts = [];
+      d.hostMsg = `Suche im Netzwerk fehlgeschlagen: ${e}`;
+      d.hostMsgError = true;
+    }
+    d.discovering = false;
+    renderSourceDialog();
   }
 
   async function nasConnectAction() {
@@ -2922,6 +3138,68 @@
       case 'toggle-watchlist':
         await toggleWatchlist(el.dataset.kind, el.dataset.ref, el.dataset.on !== '1');
         break;
+      case 'open-cats':
+        openCatDialog(el.dataset.kind, el.dataset.ref, el.dataset.title || '');
+        break;
+      case 'cat-toggle': {
+        const d = state.catDialog;
+        if (!d) break;
+        const ctx = catContext();
+        const on = !!(ctx && (ctx.cats || []).map(Number).includes(Number(el.dataset.id)));
+        await toggleCategoryItem(el.dataset.id, d.kind, d.ref, !on);
+        break;
+      }
+      case 'cat-create':
+        await createCategoryFromDialog();
+        break;
+      case 'category-create': {
+        const input = $('#category-new-name');
+        const name = input ? input.value.trim() : '';
+        if (!name) { toast('Bitte einen Namen für die Kategorie angeben.', 'error'); break; }
+        try {
+          await invoke('category_create', { name });
+          toast(`Kategorie „${name}“ angelegt.`, 'success');
+          await loadLibrary();
+        } catch (e) { toast(String(e), 'error'); }
+        break;
+      }
+      case 'category-open':
+        state.categoryId = Number(el.dataset.id);
+        { const m = $('#main'); if (m) m.scrollTop = 0; }
+        render();
+        break;
+      case 'category-back':
+        state.categoryId = null;
+        render();
+        break;
+      case 'category-rename': {
+        const oldName = el.dataset.name || '';
+        const name = window.prompt('Neuer Name für die Kategorie:', oldName);
+        if (!name || !name.trim() || name.trim() === oldName) break;
+        try {
+          await invoke('category_rename', { id: Number(el.dataset.id), name: name.trim() });
+          toast('Kategorie umbenannt.', 'success');
+          await loadLibrary();
+        } catch (e) { toast(String(e), 'error'); }
+        break;
+      }
+      case 'category-delete': {
+        const name = el.dataset.name || 'Kategorie';
+        const id = Number(el.dataset.id);
+        const ok = await confirmDialog({
+          title: 'Kategorie löschen?',
+          text: `„${name}“ wird gelöscht. Die Filme und Serien bleiben in der Bibliothek.`,
+          ok: 'Löschen',
+        });
+        if (!ok) break;
+        try {
+          await invoke('category_delete', { id });
+          if (state.categoryId === id) state.categoryId = null;
+          toast(`Kategorie „${name}“ gelöscht.`, 'success');
+          await loadLibrary();
+        } catch (e) { toast(String(e), 'error'); }
+        break;
+      }
       case 'toggle-watched':
         await toggleWatched(el.dataset.id, el.dataset.watched !== '1');
         break;
@@ -3089,6 +3367,14 @@
         } catch (e) { toast(String(e), 'error'); }
         break;
       }
+      case 'set-category-view': {
+        const categoryView = el.dataset.view === 'tiles' ? 'tiles' : 'list';
+        try {
+          state.settings = await invoke('set_settings', { patch: { categoryView } });
+          render();
+        } catch (e) { toast(String(e), 'error'); }
+        break;
+      }
       case 'goto-missing':
         setView('settings', { tab: 'sources' });
         setTimeout(() => { const node = $('#missing-files'); if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
@@ -3112,7 +3398,8 @@
         if (state.settingsTab === 'stats') loadStats();
         break;
       case 'lists-tab':
-        state.listsTab = ['favorites', 'watchlist', 'recent', 'history'].includes(el.dataset.tab) ? el.dataset.tab : 'favorites';
+        state.listsTab = ['categories', 'favorites', 'watchlist', 'recent', 'history'].includes(el.dataset.tab) ? el.dataset.tab : 'categories';
+        state.categoryId = null;
         { const m = $('#main'); if (m) m.scrollTop = 0; }
         render();
         break;
@@ -3153,6 +3440,23 @@
       case 'pick-folder':
         await pickFolderAction();
         break;
+      case 'nas-discover':
+        await nasDiscoverAction();
+        break;
+      case 'nas-pick-host': {
+        syncSourceInputs();
+        const d = state.sourceDialog;
+        if (!d) break;
+        d.host = el.dataset.host || '';
+        d.error = null;
+        d.connectMsg = null;
+        d.shares = [];
+        d.browsed = false;
+        d.hostMsg = null;
+        renderSourceDialog();
+        if ((d.user.trim() || d.pass) && d.host.trim()) await nasConnectAction();
+        break;
+      }
       case 'nas-connect':
         await nasConnectAction();
         break;
@@ -3342,7 +3646,7 @@
         const name = el.dataset.name || 'Profil';
         const ok = await confirmDialog({
           title: 'Profil löschen?',
-          text: `„${name}“ und alle Fortschritte, Favoriten und Merkzettel dieses Profils werden gelöscht.`,
+          text: `„${name}“ und alle Fortschritte, Favoriten, Merkzettel und Kategorien dieses Profils werden gelöscht.`,
           ok: 'Löschen',
         });
         if (!ok) break;
@@ -3392,7 +3696,7 @@
       if (closeEl) {
         const what = closeEl.dataset.close;
         if (what === 'confirm') resolveConfirm(false);
-        else if (['detail', 'source', 'meta', 'trailer', 'pin'].includes(what)) closeModal(what);
+        else if (['detail', 'source', 'meta', 'trailer', 'pin', 'cat'].includes(what)) closeModal(what);
         return;
       }
       const nav = e.target.closest('.nav-item');
@@ -3562,6 +3866,15 @@
       const el = $(sel);
       if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pinSubmit(); } });
     });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !e.target || !e.target.id) return;
+      const map = { 'category-new-name': '[data-action="category-create"]', 'cat-new-name': '[data-action="cat-create"]' };
+      const sel = map[e.target.id];
+      if (!sel) return;
+      e.preventDefault();
+      const btn = document.querySelector(sel);
+      if (btn) btn.click();
+    });
     const mainScroll = $('#main');
     if (mainScroll) mainScroll.addEventListener('scroll', hideCtxMenu);
 
@@ -3571,6 +3884,7 @@
       if (e.key === 'Escape') {
         if (!$('#pin-modal').classList.contains('hidden')) { closePinModal(); return; }
         if (!$('#confirm-modal').classList.contains('hidden')) { resolveConfirm(false); return; }
+        if (!$('#cat-modal').classList.contains('hidden')) { closeModal('cat'); return; }
         if (!$('#meta-modal').classList.contains('hidden')) { closeModal('meta'); return; }
         if (!$('#source-modal').classList.contains('hidden')) { closeModal('source'); return; }
         if (!$('#trailer-modal').classList.contains('hidden')) { closeModal('trailer'); return; }

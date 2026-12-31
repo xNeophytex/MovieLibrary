@@ -140,6 +140,20 @@ CREATE TABLE IF NOT EXISTS watchlist (
   added_at INTEGER NOT NULL,
   PRIMARY KEY (profile_id, kind, ref)
 );
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS category_items (
+  category_id INTEGER NOT NULL,
+  profile_id INTEGER NOT NULL DEFAULT 1,
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (category_id, kind, ref)
+);
 CREATE TABLE IF NOT EXISTS track_prefs (
   ref TEXT PRIMARY KEY,
   audio TEXT,
@@ -523,6 +537,10 @@ pub fn cleanup_orphans(conn: &Connection) -> Result<(), String> {
          DELETE FROM favorites WHERE kind = 'series' AND ref NOT IN (SELECT DISTINCT series_key FROM items WHERE kind = 'episode' AND series_key IS NOT NULL);
          DELETE FROM watchlist WHERE kind = 'movie' AND CAST(ref AS INTEGER) NOT IN (SELECT id FROM items WHERE kind = 'movie');
          DELETE FROM watchlist WHERE kind = 'series' AND ref NOT IN (SELECT DISTINCT series_key FROM items WHERE kind = 'episode' AND series_key IS NOT NULL);
+         DELETE FROM category_items WHERE category_id NOT IN (SELECT id FROM categories);
+         DELETE FROM categories WHERE profile_id NOT IN (SELECT id FROM profiles);
+         DELETE FROM category_items WHERE kind = 'movie' AND CAST(ref AS INTEGER) NOT IN (SELECT id FROM items WHERE kind = 'movie');
+         DELETE FROM category_items WHERE kind = 'series' AND ref NOT IN (SELECT DISTINCT series_key FROM items WHERE kind = 'episode' AND series_key IS NOT NULL);
          DELETE FROM series WHERE key NOT IN (SELECT DISTINCT series_key FROM items WHERE kind = 'episode' AND series_key IS NOT NULL);
          DELETE FROM episode_meta WHERE series_key NOT IN (SELECT DISTINCT series_key FROM items WHERE kind = 'episode' AND series_key IS NOT NULL);
          DELETE FROM custom_covers WHERE kind = 'series' AND ref NOT IN (SELECT DISTINCT series_key FROM items WHERE kind = 'episode' AND series_key IS NOT NULL);
@@ -1152,6 +1170,9 @@ pub fn library(conn: &Connection) -> Result<Value, String> {
     let series_meta = load_series_meta(conn);
     let episode_meta = load_episode_meta(conn);
     let custom_covers = load_custom_covers(conn);
+    let categories = load_categories(conn, profile)?;
+    let category_count = categories.len();
+    let (movie_cats, series_cats) = load_category_links(conn, profile)?;
     let max_age = profile_max_age(conn, profile);
     let visible_series_keys: HashSet<String> = series_meta
         .iter()
@@ -1203,6 +1224,11 @@ pub fn library(conn: &Connection) -> Result<Value, String> {
         .into_iter()
         .map(|(id, (name, ids))| json!({"id": id, "name": name, "movieIds": ids}))
         .collect();
+    for m in movies.iter_mut() {
+        if let Some(id) = m["id"].as_i64() {
+            m["cats"] = json!(movie_cats.get(&id).cloned().unwrap_or_default());
+        }
+    }
 
     let mut eps_by_series: BTreeMap<String, Vec<ItemRow>> = BTreeMap::new();
     let mut ep_views_by_id: HashMap<i64, Value> = HashMap::new();
@@ -1236,6 +1262,11 @@ pub fn library(conn: &Connection) -> Result<Value, String> {
                 r.id,
                 episode_view(r, sm, em, playback.get(&r.id).copied(), cover.map(|s| s.as_str())),
             );
+        }
+    }
+    for sv in series_list.iter_mut() {
+        if let Some(key) = sv["key"].as_str() {
+            sv["cats"] = json!(series_cats.get(key).cloned().unwrap_or_default());
         }
     }
 
@@ -1506,6 +1537,7 @@ pub fn library(conn: &Connection) -> Result<Value, String> {
         "history": history,
         "missing": missing,
         "collections": collections,
+        "categories": categories,
         "newToday": new_today,
         "calendar": calendar,
         "incomplete": {
@@ -1522,6 +1554,7 @@ pub fn library(conn: &Connection) -> Result<Value, String> {
             "missing": missing.len(),
             "sources": source_count,
             "collections": collections.len(),
+            "categories": category_count,
             "incomplete": incomplete_count,
             "calendar": calendar.len(),
             "newToday": new_today.len(),
@@ -1913,9 +1946,207 @@ pub fn clear_watchlist(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- Kategorien (eigene Listen pro Profil) ----------
+
+pub const CATEGORY_NAME_MAX: usize = 40;
+pub const CATEGORY_LIMIT: i64 = 50;
+
+fn clean_category_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Bitte einen Namen für die Kategorie angeben.".into());
+    }
+    if trimmed.chars().count() > CATEGORY_NAME_MAX {
+        return Err("Der Name darf höchstens 40 Zeichen lang sein.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn category_name_taken(conn: &Connection, profile: i64, name: &str, except: Option<i64>) -> Result<bool, String> {
+    let found: Option<i64> = match except {
+        Some(id) => conn
+            .query_row(
+                "SELECT id FROM categories WHERE profile_id = ?1 AND lower(name) = lower(?2) AND id <> ?3 LIMIT 1",
+                params![profile, name, id],
+                |r| r.get(0),
+            )
+            .optional(),
+        None => conn
+            .query_row(
+                "SELECT id FROM categories WHERE profile_id = ?1 AND lower(name) = lower(?2) LIMIT 1",
+                params![profile, name],
+                |r| r.get(0),
+            )
+            .optional(),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(found.is_some())
+}
+
+fn category_owned(conn: &Connection, profile: i64, id: i64) -> Result<bool, String> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM categories WHERE id = ?1 AND profile_id = ?2",
+            params![id, profile],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(found.is_some())
+}
+
+/// Legt eine Kategorie für das aktive Profil an und liefert ihre ID.
+pub fn create_category(conn: &Connection, name: &str) -> Result<i64, String> {
+    let profile = active_profile(conn);
+    let name = clean_category_name(name)?;
+    if category_name_taken(conn, profile, &name, None)? {
+        return Err(format!("Die Kategorie „{name}“ gibt es schon."));
+    }
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM categories WHERE profile_id = ?1", params![profile], |r| r.get(0))
+        .unwrap_or(0);
+    if count >= CATEGORY_LIMIT {
+        return Err("Mehr als 50 Kategorien pro Profil sind nicht möglich.".into());
+    }
+    conn.execute(
+        "INSERT INTO categories(profile_id, name, created_at) VALUES(?1, ?2, ?3)",
+        params![profile, name, now()],
+    )
+    .map_err(|e| format!("Kategorie konnte nicht angelegt werden: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn rename_category(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
+    let profile = active_profile(conn);
+    if !category_owned(conn, profile, id)? {
+        return Err("Kategorie wurde nicht gefunden.".into());
+    }
+    let name = clean_category_name(name)?;
+    if category_name_taken(conn, profile, &name, Some(id))? {
+        return Err(format!("Die Kategorie „{name}“ gibt es schon."));
+    }
+    conn.execute(
+        "UPDATE categories SET name = ?1 WHERE id = ?2 AND profile_id = ?3",
+        params![name, id, profile],
+    )
+    .map_err(|e| format!("Kategorie konnte nicht umbenannt werden: {e}"))?;
+    Ok(())
+}
+
+pub fn delete_category(conn: &Connection, id: i64) -> Result<(), String> {
+    let profile = active_profile(conn);
+    if !category_owned(conn, profile, id)? {
+        return Err("Kategorie wurde nicht gefunden.".into());
+    }
+    conn.execute("DELETE FROM category_items WHERE category_id = ?1", params![id])
+        .map_err(|e| format!("Kategorie konnte nicht gelöscht werden: {e}"))?;
+    conn.execute("DELETE FROM categories WHERE id = ?1 AND profile_id = ?2", params![id, profile])
+        .map_err(|e| format!("Kategorie konnte nicht gelöscht werden: {e}"))?;
+    Ok(())
+}
+
+fn category_ref_exists(conn: &Connection, kind: &str, reference: &str) -> Result<bool, String> {
+    let found: Option<i64> = match kind {
+        "movie" => {
+            let id: i64 = reference.parse().map_err(|_| "Ungültiger Eintrag.".to_string())?;
+            conn.query_row(
+                "SELECT 1 FROM items WHERE kind = 'movie' AND id = ?1 AND missing = 0",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+        }
+        "series" => conn
+            .query_row(
+                "SELECT 1 FROM items WHERE kind = 'episode' AND series_key = ?1 AND missing = 0 LIMIT 1",
+                params![reference],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?,
+        _ => return Err("Ungültiger Eintrag.".into()),
+    };
+    Ok(found.is_some())
+}
+
+/// Ordnet einen Film oder eine Serie der Kategorie zu bzw. entfernt die Zuordnung.
+pub fn set_category_item(
+    conn: &Connection,
+    category_id: i64,
+    kind: &str,
+    reference: &str,
+    on: bool,
+) -> Result<(), String> {
+    let profile = active_profile(conn);
+    if !category_owned(conn, profile, category_id)? {
+        return Err("Kategorie wurde nicht gefunden.".into());
+    }
+    if on {
+        if !category_ref_exists(conn, kind, reference)? {
+            return Err("Titel wurde nicht gefunden.".into());
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO category_items(category_id, profile_id, kind, ref, added_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![category_id, profile, kind, reference, now()],
+        )
+        .map_err(|e| format!("Kategorie konnte nicht gespeichert werden: {e}"))?;
+    } else {
+        conn.execute(
+            "DELETE FROM category_items WHERE category_id = ?1 AND kind = ?2 AND ref = ?3",
+            params![category_id, kind, reference],
+        )
+        .map_err(|e| format!("Kategorie konnte nicht geändert werden: {e}"))?;
+    }
+    Ok(())
+}
+
+fn load_categories(conn: &Connection, profile: i64) -> Result<Vec<Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, name FROM categories WHERE profile_id = ?1 ORDER BY name COLLATE NOCASE ASC, id ASC")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![profile], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    Ok(rows.flatten().map(|(id, name)| json!({"id": id, "name": name})).collect())
+}
+
+/// Kategorie-IDs je Film (item_id) und je Serie (series_key) für das Profil.
+fn load_category_links(
+    conn: &Connection,
+    profile: i64,
+) -> Result<(HashMap<i64, Vec<i64>>, HashMap<String, Vec<i64>>), String> {
+    let mut movie_cats: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut series_cats: HashMap<String, Vec<i64>> = HashMap::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT ci.category_id, ci.kind, ci.ref FROM category_items ci
+             JOIN categories c ON c.id = ci.category_id
+             WHERE c.profile_id = ?1 ORDER BY ci.added_at ASC, ci.category_id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![profile], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for (cid, kind, reference) in rows.flatten() {
+        match kind.as_str() {
+            "movie" => {
+                if let Ok(id) = reference.parse::<i64>() {
+                    movie_cats.entry(id).or_default().push(cid);
+                }
+            }
+            "series" => series_cats.entry(reference).or_default().push(cid),
+            _ => {}
+        }
+    }
+    Ok((movie_cats, series_cats))
+}
+
 pub fn reset_library(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
-        "DELETE FROM playback; DELETE FROM favorites; DELETE FROM watchlist; DELETE FROM episode_meta;
+        "DELETE FROM playback; DELETE FROM favorites; DELETE FROM watchlist; DELETE FROM category_items; DELETE FROM categories; DELETE FROM episode_meta;
          DELETE FROM movie_meta; DELETE FROM series; DELETE FROM items; DELETE FROM sources; DELETE FROM track_prefs;
          DELETE FROM custom_covers;",
     )
@@ -2189,6 +2420,10 @@ pub fn delete_profile(conn: &Connection, id: i64) -> Result<(), String> {
     conn.execute("DELETE FROM favorites WHERE profile_id = ?1", params![id])
         .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM watchlist WHERE profile_id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM category_items WHERE profile_id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM categories WHERE profile_id = ?1", params![id])
         .map_err(|e| e.to_string())?;
     if active_profile(conn) == id {
         let first: Option<i64> = conn
@@ -2915,9 +3150,20 @@ pub fn restore_from(conn: &Connection, src: &Path) -> Result<(), String> {
         }
         false
     }
+    fn attached_has_table(conn: &Connection, table: &str) -> bool {
+        conn.query_row(
+            "SELECT 1 FROM restore_src.sqlite_master WHERE type = 'table' AND name = ?1",
+            params![table],
+            |_| Ok(()),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .is_some()
+    }
     let result = (|| -> Result<(), String> {
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        let tables: [(&str, &str); 12] = [
+        let tables: [(&str, &str); 14] = [
             ("settings", "key, value"),
             ("sources", "id, kind, path, label, host, username, share, enabled, recursive, created_at, last_scan_at, last_error, excludes"),
             ("items", "id, source_id, kind, path, dir, filename, size, mtime, title, year, season, episode, series_key, lang, resolution, cover, missing, added_at"),
@@ -2930,6 +3176,8 @@ pub fn restore_from(conn: &Connection, src: &Path) -> Result<(), String> {
             ("watchlist", "profile_id, kind, ref, added_at"),
             ("track_prefs", "ref, audio, subs"),
             ("custom_covers", "kind, ref, path, updated_at"),
+            ("categories", "id, profile_id, name, created_at"),
+            ("category_items", "category_id, profile_id, kind, ref, added_at"),
         ];
         for (t, cols) in tables {
             // Neue Spalten sind in älteren Backups noch nicht enthalten und bleiben dann leer.
@@ -2940,17 +3188,21 @@ pub fn restore_from(conn: &Connection, src: &Path) -> Result<(), String> {
                 .collect();
             let collist = present.join(", ");
             tx.execute(&format!("DELETE FROM main.{t}"), []).map_err(|e| e.to_string())?;
-            tx.execute(
-                &format!("INSERT INTO main.{t} ({collist}) SELECT {collist} FROM restore_src.{t}"),
-                [],
-            )
-            .map_err(|e| format!("Tabelle {t}: {e}"))?;
+            // Ältere Backups kennen neue Tabellen (z. B. Kategorien) noch nicht; sie bleiben dann leer.
+            if attached_has_table(conn, t) {
+                tx.execute(
+                    &format!("INSERT INTO main.{t} ({collist}) SELECT {collist} FROM restore_src.{t}"),
+                    [],
+                )
+                .map_err(|e| format!("Tabelle {t}: {e}"))?;
+            }
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     })();
     let _ = conn.execute("DETACH DATABASE restore_src", []);
     result.map_err(|e| format!("Wiederherstellen fehlgeschlagen: {e}"))?;
+    cleanup_orphans(conn)?;
     migrate(conn);
     Ok(())
 }
@@ -3301,6 +3553,43 @@ mod tests {
     }
 
     #[test]
+    fn backup_restore_keeps_and_clears_categories() {
+        let conn = open_memory();
+        let movie = add_movie(&conn, "C:/f/a.mkv", "A");
+        let cat = create_category(&conn, "Kinder").unwrap();
+        set_category_item(&conn, cat, "movie", &movie.to_string(), true).unwrap();
+        let dir = std::env::temp_dir().join(format!("filme-db-cat-restore-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("backup.db");
+        backup_to(&conn, &dest).unwrap();
+        delete_category(&conn, cat).unwrap();
+        assert_eq!(library(&conn).unwrap()["categories"].as_array().unwrap().len(), 0);
+        // Backup mit Kategorien stellt Kategorien und Zuordnungen wieder her
+        restore_from(&conn, &dest).unwrap();
+        let lib = library(&conn).unwrap();
+        assert_eq!(lib["categories"].as_array().unwrap().len(), 1);
+        assert_eq!(lib["categories"][0]["name"], "Kinder");
+        let cats: Vec<i64> = lib["movies"][0]["cats"].as_array().unwrap().iter().filter_map(|v| v.as_i64()).collect();
+        assert_eq!(cats.len(), 1);
+        // Altes Backup ohne Kategorie-Tabellen leert die Kategorien
+        let old = dir.join("old.db");
+        fs::copy(&dest, &old).unwrap();
+        {
+            let c = Connection::open(&old).unwrap();
+            c.execute_batch("DROP TABLE category_items; DROP TABLE categories;").unwrap();
+        }
+        restore_from(&conn, &old).unwrap();
+        let lib = library(&conn).unwrap();
+        assert_eq!(lib["categories"].as_array().unwrap().len(), 0);
+        assert_eq!(lib["movies"].as_array().unwrap().len(), 1);
+        assert!(lib["movies"][0]["cats"].as_array().unwrap().is_empty());
+        let items: i64 = conn.query_row("SELECT COUNT(*) FROM category_items", [], |r| r.get(0)).unwrap();
+        assert_eq!(items, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn fsk_filter_hides_titles_above_profile_limit() {
         let conn = open_memory();
         let a = add_movie(&conn, "C:/f/a.mkv", "Kinderfilm");
@@ -3422,6 +3711,73 @@ mod tests {
         assert_eq!(r["series"].as_array().unwrap().len(), 1);
         assert_eq!(r["people"][0]["name"], "Baran bo Odar");
         assert_eq!(global_search(&conn, "xyz-nichts").unwrap()["total"], 0);
+    }
+
+    #[test]
+    fn categories_crud_links_and_profile_separation() {
+        let conn = open_memory();
+        let movie = add_movie(&conn, "C:/f/a.mkv", "A");
+        conn.execute(
+            "INSERT INTO items(source_id, kind, path, dir, filename, title, season, episode, series_key, lang, added_at)
+             VALUES('s1', 'episode', 'C:/f/Dark/S01E01.mkv', 'C:/f/Dark', 'Dark.S01E01.mkv', 'Dark', 1, 1, 'dark', 'de', 5)",
+            [],
+        )
+        .unwrap();
+        // Name prüfen
+        assert!(create_category(&conn, "   ").is_err());
+        assert!(create_category(&conn, &"x".repeat(41)).is_err());
+        let cat = create_category(&conn, "  Kinder  ").unwrap();
+        assert!(create_category(&conn, "kinder").is_err());
+        let other = create_category(&conn, "Action").unwrap();
+        // Zuordnen und in der Bibliothek sehen
+        set_category_item(&conn, cat, "movie", &movie.to_string(), true).unwrap();
+        set_category_item(&conn, cat, "series", "dark", true).unwrap();
+        set_category_item(&conn, other, "movie", &movie.to_string(), true).unwrap();
+        assert!(set_category_item(&conn, cat, "movie", "9999", true).is_err());
+        let lib = library(&conn).unwrap();
+        assert_eq!(lib["categories"].as_array().unwrap().len(), 2);
+        assert_eq!(lib["counts"]["categories"], 2);
+        let cats: Vec<i64> = lib["movies"][0]["cats"].as_array().unwrap().iter().filter_map(|v| v.as_i64()).collect();
+        assert_eq!(cats.len(), 2);
+        assert!(cats.contains(&cat) && cats.contains(&other));
+        assert_eq!(lib["series"][0]["cats"][0], cat);
+        // Umbenennen
+        rename_category(&conn, cat, "Familie").unwrap();
+        assert!(rename_category(&conn, cat, "action").is_err());
+        let lib = library(&conn).unwrap();
+        assert!(lib["categories"].as_array().unwrap().iter().any(|c| c["name"] == "Familie"));
+        // Entfernen einer Zuordnung
+        set_category_item(&conn, other, "movie", &movie.to_string(), false).unwrap();
+        let lib = library(&conn).unwrap();
+        assert_eq!(lib["movies"][0]["cats"].as_array().unwrap().len(), 1);
+        // Anderes Profil sieht eigene Kategorien und keine Zuordnungen des ersten Profils
+        let pid = create_profile(&conn, "Gast").unwrap();
+        set_active_profile(&conn, pid).unwrap();
+        let lib = library(&conn).unwrap();
+        assert_eq!(lib["categories"].as_array().unwrap().len(), 0);
+        assert_eq!(lib["movies"][0]["cats"].as_array().unwrap().len(), 0);
+        assert!(rename_category(&conn, cat, "Fremd").is_err());
+        assert!(delete_category(&conn, cat).is_err());
+        assert!(set_category_item(&conn, cat, "series", "dark", true).is_err());
+        // Kategorie des zweiten Profils ist unabhängig
+        let guest_cat = create_category(&conn, "Kinder").unwrap();
+        set_category_item(&conn, guest_cat, "series", "dark", true).unwrap();
+        set_active_profile(&conn, 1).unwrap();
+        assert_eq!(library(&conn).unwrap()["categories"].as_array().unwrap().len(), 2);
+        // Löschen entfernt Zuordnungen
+        delete_category(&conn, cat).unwrap();
+        let lib = library(&conn).unwrap();
+        assert_eq!(lib["categories"].as_array().unwrap().len(), 1);
+        assert_eq!(lib["series"][0]["cats"].as_array().unwrap().len(), 0);
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM category_items WHERE category_id = ?1", params![cat], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        // Profil löschen entfernt dessen Kategorien
+        let pid2 = create_profile(&conn, "Weg").unwrap();
+        set_active_profile(&conn, pid2).unwrap();
+        create_category(&conn, "Temp").unwrap();
+        delete_profile(&conn, pid2).unwrap();
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM categories WHERE profile_id = ?1", params![pid2], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

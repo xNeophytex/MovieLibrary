@@ -32,6 +32,10 @@
           <span>Serien</span>
           <em class="nav-count" id="nav-count-series"></em>
         </button>
+        <button class="nav-item" data-nav="lists">
+          <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="8" y1="18" x2="20" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>
+          <span>Meine Listen</span>
+        </button>
         <button class="nav-item" data-nav="collections">
           <svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16l9 5 9-5"/></svg>
           <span>Sammlungen</span>
@@ -42,20 +46,16 @@
           <span>Kalender</span>
           <em class="nav-count" id="nav-count-calendar"></em>
         </button>
-        <button class="nav-item" data-nav="lists">
-          <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="8" y1="18" x2="20" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>
-          <span>Meine Listen</span>
-        </button>
-        <div class="nav-sep"></div>
-        <button class="nav-item" data-nav="settings">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.09a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
-          <span>Einstellungen</span>
-        </button>
       </nav>
       <div class="sidebar-foot">
         <label class="profile-label" for="profile-select">Profil</label>
-        <select id="profile-select" class="profile-select" aria-label="Nutzerprofil"></select>
-        <span id="sidebar-version">Version 0.6.0</span>
+        <div class="profile-foot-row">
+          <button class="icon-btn gear-btn" id="settings-btn" type="button" data-action="goto-settings" title="Einstellungen" aria-label="Einstellungen">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.09a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
+          </button>
+          <select id="profile-select" class="profile-select" aria-label="Nutzerprofil"></select>
+        </div>
+        <span id="sidebar-version">Version 0.7.0</span>
       </div>
     </aside>
 
@@ -200,6 +200,12 @@
         <button class="btn btn-primary" id="pin-ok" type="button" data-action="pin-submit">OK</button>
       </div>
     </div>
+  </div>
+
+  <!-- Kategorien eines Titels -->
+  <div class="modal hidden" id="cat-modal" role="dialog" aria-modal="true" aria-labelledby="cat-title">
+    <div class="modal-backdrop" data-close="cat"></div>
+    <div class="confirm-panel cat-panel" id="cat-panel"></div>
   </div>
 
   <!-- Trailer -->

@@ -1,6 +1,411 @@
 // NAS-Freigaben über Windows-Bordmittel (SMB). Zugangsdaten liegen im Windows-Anmeldespeicher.
 
+use std::net::{SocketAddr, UdpSocket};
+use std::time::{Duration, Instant};
+
 const KEYRING_SERVICE: &str = "de.filme.app";
+
+// ---------- SMB-Gerätesuche im lokalen Netzwerk ----------
+
+const NBSTAT_PORT: u16 = 137;
+const NBSTAT_QUERY_ID: u16 = 0x4D4C;
+const WS_DISCOVERY_ADDR: &str = "239.255.255.250:3702";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DiscoveredHost {
+    pub host: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct NbstatInfo {
+    pub workstation: Option<String>,
+    pub file_server: Option<String>,
+}
+
+impl NbstatInfo {
+    fn display_name(&self) -> Option<&str> {
+        self.workstation.as_deref().or(self.file_server.as_deref())
+    }
+}
+
+/// NetBIOS-Node-Status-Abfrage (NBSTAT) für den Wildcard-Namen "*".
+pub fn build_nbstat_query(txid: u16) -> Vec<u8> {
+    let mut q = Vec::with_capacity(50);
+    q.extend_from_slice(&txid.to_be_bytes());
+    q.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]); // Flags, QDCOUNT = 1
+    q.extend_from_slice(&[0, 0, 0, 0, 0, 0]); // ANCOUNT, NSCOUNT, ARCOUNT
+    q.push(0x20);
+    q.extend_from_slice(b"CK"); // 0x2A = "*"
+    for _ in 0..15 {
+        q.extend_from_slice(b"AA"); // 0x00
+    }
+    q.push(0x00);
+    q.extend_from_slice(&[0x00, 0x21, 0x00, 0x01]); // QTYPE = NBSTAT, QCLASS = IN
+    q
+}
+
+/// Wertet eine NBSTAT-Antwort aus und liefert Arbeitsstations- und Dateiserver-Namen.
+pub fn parse_nbstat_response(data: &[u8]) -> Option<NbstatInfo> {
+    if data.len() < 12 {
+        return None;
+    }
+    let flags = u16::from_be_bytes([data[2], data[3]]);
+    if flags & 0x8000 == 0 {
+        return None; // QR-Bit muss gesetzt sein
+    }
+    let qd_count = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let an_count = u16::from_be_bytes([data[6], data[7]]) as usize;
+    if an_count == 0 {
+        return None;
+    }
+    let mut pos = 12usize;
+    for _ in 0..qd_count {
+        pos = skip_name(data, pos)?;
+        pos += 4;
+        if pos > data.len() {
+            return None;
+        }
+    }
+    for _ in 0..an_count {
+        pos = skip_name(data, pos)?;
+        if pos + 10 > data.len() {
+            return None;
+        }
+        let rtype = u16::from_be_bytes([data[pos], data[pos + 1]]);
+        pos += 8; // TYPE(2) + CLASS(2) + TTL(4)
+        let rd_len = u16::from_be_bytes([data[pos], data[pos + 1]]) as usize;
+        pos += 2;
+        if pos + rd_len > data.len() {
+            return None;
+        }
+        if rtype == 0x0021 && rd_len >= 1 {
+            let count = data[pos] as usize;
+            let end = pos + rd_len;
+            let mut p = pos + 1;
+            let mut workstation: Option<String> = None;
+            let mut file_server: Option<String> = None;
+            for _ in 0..count {
+                if p + 18 > end {
+                    break;
+                }
+                let suffix = data[p + 15];
+                let name_flags = u16::from_be_bytes([data[p + 16], data[p + 17]]);
+                let is_group = (name_flags & 0x8000) != 0;
+                let name = String::from_utf8_lossy(&data[p..p + 15])
+                    .trim_matches(|c: char| c == ' ' || c == '\0' || c == '\u{fffd}')
+                    .trim()
+                    .to_string();
+                if !name.is_empty() && !is_group {
+                    if suffix == 0x00 && workstation.is_none() {
+                        workstation = Some(name.clone());
+                    }
+                    if suffix == 0x20 && file_server.is_none() {
+                        file_server = Some(name);
+                    }
+                }
+                p += 18;
+            }
+            return Some(NbstatInfo { workstation, file_server });
+        }
+        pos += rd_len;
+    }
+    None
+}
+
+/// Überspringt einen DNS/NBT-Namen (Labels oder Kompressionszeiger).
+fn skip_name(data: &[u8], start: usize) -> Option<usize> {
+    let mut pos = start;
+    loop {
+        let len = *data.get(pos)? as usize;
+        pos += 1;
+        if len == 0 {
+            return Some(pos);
+        }
+        if len & 0xC0 == 0xC0 {
+            return if pos + 1 <= data.len() { Some(pos + 1) } else { None };
+        }
+        pos += len;
+        if pos > data.len() {
+            return None;
+        }
+    }
+}
+
+/// SOAP-Probe für WS-Discovery (einmal mit Gerätetyp, einmal ohne Typ für alle Geräte).
+pub fn ws_probe_message(with_types: bool, uuid: &str) -> Vec<u8> {
+    let types = if with_types { "<d:Types>wsdp:Device</d:Types>" } else { "" };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<e:Envelope xmlns:e=\"http://www.w3.org/2003/05/soap-envelope\" \
+xmlns:w=\"http://schemas.xmlsoap.org/ws/2004/08/addressing\" \
+xmlns:d=\"http://schemas.xmlsoap.org/ws/2005/04/discovery\" \
+xmlns:wsdp=\"http://schemas.xmlsoap.org/ws/2006/02/devprof\">\
+<e:Header><w:MessageID>urn:uuid:{uuid}</w:MessageID>\
+<w:To e:mustUnderstand=\"true\">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To>\
+<w:Action e:mustUnderstand=\"true\">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action>\
+</e:Header><e:Body><d:Probe>{types}</d:Probe></e:Body></e:Envelope>"
+    )
+    .into_bytes()
+}
+
+fn pseudo_uuid() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut h1 = RandomState::new().build_hasher();
+    h1.write_u64(nanos);
+    h1.write_u64(seq);
+    h1.write_u32(std::process::id());
+    let a = h1.finish();
+    let mut h2 = RandomState::new().build_hasher();
+    h2.write_u64(a);
+    h2.write_u64(nanos ^ seq.rotate_left(17));
+    let b = h2.finish();
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        (a >> 32) as u32,
+        (a & 0xffff) as u16,
+        ((a >> 16) & 0xffff) as u16,
+        (b & 0xffff) as u16,
+        b & 0xffff_ffff_ffff
+    )
+}
+
+/// Liest die Hosts aus allen XAddrs-Einträgen einer WS-Discovery-Antwort.
+pub fn parse_ws_discovery_hosts(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let marker = "XAddrs>";
+    let mut search = 0usize;
+    while let Some(rel) = xml[search..].find(marker) {
+        let name_start = search + rel;
+        let tag_end = name_start + marker.len();
+        let bytes = xml.as_bytes();
+        let mut p = name_start;
+        while p > 0 {
+            let c = bytes[p - 1];
+            if c.is_ascii_alphanumeric() || c == b'_' || c == b':' || c == b'-' || c == b'.' {
+                p -= 1;
+            } else {
+                break;
+            }
+        }
+        let is_closing = p > 0 && bytes[p - 1] == b'/';
+        if !is_closing {
+            if let Some(end_rel) = xml[tag_end..].find("</") {
+                let content = xml[tag_end..tag_end + end_rel].trim();
+                for url in content.split_whitespace() {
+                    if let Some(host) = host_from_xaddr(url) {
+                        out.push(host);
+                    }
+                }
+                search = tag_end + end_rel;
+                continue;
+            }
+        }
+        search = tag_end;
+    }
+    out
+}
+
+/// Host aus einer XAddr-URL wie http://192.168.1.20:5357/abc/ (IPv6 wird übersprungen).
+pub fn host_from_xaddr(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return None;
+    }
+    if authority.starts_with('[') {
+        let inside = authority[1..].split(']').next().unwrap_or("");
+        return if inside.contains(':') || inside.is_empty() {
+            None
+        } else {
+            Some(inside.to_string())
+        };
+    }
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_port.split(':').next().unwrap_or("").trim();
+    if host.is_empty() {
+        return None;
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+/// Lokale IPv4-Adressen mit ihrer gerichteten Broadcast-Adresse.
+/// Windows: alle aktiven Schnittstellen über die IP-Adresstabelle; sonst nur die Standardroute.
+fn local_ipv4_endpoints() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::NetworkManagement::IpHelper::{GetIpAddrTable, MIB_IPADDRTABLE};
+        let mut size: u32 = 0;
+        GetIpAddrTable(std::ptr::null_mut(), &mut size, 0);
+        if size == 0 {
+            return out;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let table = buf.as_mut_ptr() as *mut MIB_IPADDRTABLE;
+        if GetIpAddrTable(table, &mut size, 0) != 0 {
+            return out;
+        }
+        let count = (*table).dwNumEntries as usize;
+        let rows = std::slice::from_raw_parts((*table).table.as_ptr(), count);
+        for row in rows {
+            let addr = std::net::Ipv4Addr::from(u32::from_be(row.dwAddr));
+            if addr.is_loopback()
+                || addr.is_unspecified()
+                || addr.is_link_local()
+                || addr.is_multicast()
+            {
+                continue;
+            }
+            let ip = addr.to_string();
+            if out.iter().any(|(existing, _)| existing == &ip) {
+                continue;
+            }
+            let mask = std::net::Ipv4Addr::from(u32::from_be(row.dwMask));
+            let broadcast = std::net::Ipv4Addr::from(u32::from(addr) | !u32::from(mask)).to_string();
+            out.push((ip, broadcast));
+        }
+    }
+    #[cfg(not(windows))]
+    if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
+        if s.connect("8.8.8.8:80").is_ok() {
+            if let Ok(local) = s.local_addr() {
+                if let std::net::IpAddr::V4(v4) = local.ip() {
+                    out.push((v4.to_string(), "255.255.255.255".to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn merge_name(map: &mut Vec<(String, Option<String>)>, host: String, name: Option<String>) {
+    let clean = name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Some(entry) = map.iter_mut().find(|(h, _)| h == &host) {
+        if entry.1.is_none() && clean.is_some() {
+            entry.1 = clean;
+        }
+    } else {
+        map.push((host, clean));
+    }
+}
+
+/// Sucht SMB-Geräte im lokalen Netzwerk (NetBIOS-Broadcast + WS-Discovery-Multicast).
+/// Blockiert bis `timeout_ms` abgelaufen ist; Antworten kommen unicast an den Absender-Port.
+pub fn discover_hosts(timeout_ms: u64) -> Vec<DiscoveredHost> {
+    let locals = local_ipv4_endpoints();
+    let own_ips: Vec<String> = locals.iter().map(|(ip, _)| ip.clone()).collect();
+    let mut nb_addrs: Vec<SocketAddr> =
+        vec![SocketAddr::from(([255, 255, 255, 255], NBSTAT_PORT))];
+    for (ip, bcast) in &locals {
+        if bcast == ip || bcast == "0.0.0.0" || bcast == "255.255.255.255" {
+            continue;
+        }
+        if let Ok(v4) = bcast.parse::<std::net::Ipv4Addr>() {
+            let a = SocketAddr::from((v4, NBSTAT_PORT));
+            if !nb_addrs.contains(&a) {
+                nb_addrs.push(a);
+            }
+        }
+    }
+    let is_own = |host: &str| own_ips.iter().any(|ip| ip == host);
+    let socket = match UdpSocket::bind("0.0.0.0:0") {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let _ = socket.set_broadcast(true);
+    let _ = socket.set_read_timeout(Some(Duration::from_millis(150)));
+    let nb_query = build_nbstat_query(NBSTAT_QUERY_ID);
+    let probes = vec![
+        ws_probe_message(true, &pseudo_uuid()),
+        ws_probe_message(false, &pseudo_uuid()),
+    ];
+    let ws_addr: SocketAddr = match WS_DISCOVERY_ADDR.parse() {
+        Ok(a) => a,
+        Err(_) => return Vec::new(),
+    };
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(600));
+    let mut last_send: Option<Instant> = None;
+    let mut names: Vec<(String, Option<String>)> = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let now = Instant::now();
+        let due = last_send
+            .map(|t| now.duration_since(t) >= Duration::from_millis(1200))
+            .unwrap_or(true);
+        if due {
+            for addr in &nb_addrs {
+                let _ = socket.send_to(&nb_query, addr);
+            }
+            for probe in &probes {
+                let _ = socket.send_to(probe, ws_addr);
+            }
+            last_send = Some(now);
+        }
+        if now >= deadline {
+            break;
+        }
+        match socket.recv_from(&mut buf) {
+            Ok((n, src)) => {
+                let data = &buf[..n];
+                let src_ip = src.ip().to_string();
+                if let Ok(text) = std::str::from_utf8(data) {
+                    if text.contains("XAddrs") {
+                        for host in parse_ws_discovery_hosts(text) {
+                            if !is_own(&host) {
+                                merge_name(&mut names, host, None);
+                            }
+                        }
+                        continue;
+                    }
+                }
+                if let Some(info) = parse_nbstat_response(data) {
+                    if !is_own(&src_ip) {
+                        merge_name(&mut names, src_ip, info.display_name().map(|s| s.to_string()));
+                    }
+                }
+            }
+            Err(ref e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    let mut out: Vec<DiscoveredHost> = names
+        .into_iter()
+        .filter(|(h, _)| !h.is_empty() && !is_own(h))
+        .map(|(host, name)| {
+            let label = name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| host.clone());
+            DiscoveredHost { host, name: label }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.host.cmp(&b.host))
+    });
+    out
+}
 
 pub fn normalize_host(raw: &str) -> Result<String, String> {
     let mut h = raw.trim().to_string();
@@ -339,5 +744,119 @@ mod tests {
             Some(("nas".to_string(), "Filme".to_string()))
         );
         assert_eq!(split_unc(r"C:\Filme"), None);
+    }
+
+    fn nbstat_reply(names: &[(&str, u8, u16)]) -> Vec<u8> {
+        let mut out: Vec<u8> = vec![
+            0x12, 0x34, 0x84, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        ];
+        out.extend_from_slice(&[0xC0, 0x0C, 0x00, 0x21, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]);
+        let rd_len = 1 + names.len() * 18;
+        out.push((rd_len >> 8) as u8);
+        out.push((rd_len & 0xFF) as u8);
+        out.push(names.len() as u8);
+        for (name, suffix, flags) in names {
+            let mut padded = name.as_bytes().to_vec();
+            padded.resize(15, b' ');
+            out.extend_from_slice(&padded[..15]);
+            out.push(*suffix);
+            out.extend_from_slice(&flags.to_be_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn nbstat_query_has_wildcard_name_and_type() {
+        let q = build_nbstat_query(0x1234);
+        assert_eq!(q.len(), 50);
+        assert_eq!(&q[..2], &[0x12, 0x34]);
+        assert_eq!(q[5], 1);
+        assert_eq!(q[12], 0x20);
+        assert_eq!(&q[13..45], b"CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(&q[45..], &[0x00, 0x00, 0x21, 0x00, 0x01]);
+    }
+
+    #[test]
+    fn nbstat_reply_is_parsed() {
+        let reply = nbstat_reply(&[
+            ("WORKGROUP", 0x00, 0x8400),
+            ("NAS-HOME", 0x00, 0x0400),
+            ("NAS-HOME", 0x20, 0x0400),
+        ]);
+        let info = parse_nbstat_response(&reply).expect("info");
+        assert_eq!(info.workstation.as_deref(), Some("NAS-HOME"));
+        assert_eq!(info.file_server.as_deref(), Some("NAS-HOME"));
+        assert_eq!(info.display_name(), Some("NAS-HOME"));
+        let only_server = nbstat_reply(&[("MEDIA-NAS", 0x20, 0x0400)]);
+        let info2 = parse_nbstat_response(&only_server).expect("info");
+        assert_eq!(info2.workstation, None);
+        assert_eq!(info2.display_name(), Some("MEDIA-NAS"));
+    }
+
+    #[test]
+    fn nbstat_rejects_foreign_or_broken_data() {
+        assert!(parse_nbstat_response(b"<e:Envelope/>").is_none());
+        assert!(parse_nbstat_response(&[0u8; 8]).is_none());
+        let mut reply = nbstat_reply(&[("NAS", 0x00, 0x0400)]);
+        reply.truncate(40);
+        assert!(parse_nbstat_response(&reply).is_none());
+        assert!(parse_nbstat_response(&build_nbstat_query(NBSTAT_QUERY_ID)).is_none());
+    }
+
+    #[test]
+    fn ws_discovery_xaddrs_are_extracted() {
+        let xml = r#"<e:Envelope><e:Body><d:ProbeMatches><d:ProbeMatch><d:XAddrs>http://192.168.1.20:5357/5c1e/ http://[fe80::1]:5357/5c1e/</d:XAddrs></d:ProbeMatch></d:ProbeMatches></e:Body></e:Envelope>"#;
+        assert_eq!(parse_ws_discovery_hosts(xml), vec!["192.168.1.20".to_string()]);
+        let second = "<d:ProbeMatch><XAddrs>http://nas.local:5357/x/ http://192.168.1.30:5357/y/</XAddrs></d:ProbeMatch>";
+        assert_eq!(
+            parse_ws_discovery_hosts(second),
+            vec!["nas.local".to_string(), "192.168.1.30".to_string()]
+        );
+        assert!(parse_ws_discovery_hosts("<e:Envelope/>").is_empty());
+    }
+
+    #[test]
+    fn xaddr_hosts_are_validated() {
+        assert_eq!(
+            host_from_xaddr("http://192.168.1.20:5357/abc/").as_deref(),
+            Some("192.168.1.20")
+        );
+        assert_eq!(
+            host_from_xaddr("http://nas.local:5357/abc/").as_deref(),
+            Some("nas.local")
+        );
+        assert_eq!(host_from_xaddr("http://[fe80::1]:5357/abc/"), None);
+        assert_eq!(host_from_xaddr("http://[::1]:5357/abc/"), None);
+        assert_eq!(host_from_xaddr("kein-url"), None);
+        assert_eq!(host_from_xaddr("http:///pfad"), None);
+        assert_eq!(host_from_xaddr("http://host with space/"), None);
+    }
+
+    #[test]
+    fn ws_probe_contains_probe_action() {
+        let xml = String::from_utf8(ws_probe_message(false, "test-id")).unwrap();
+        assert!(xml.contains("<w:MessageID>urn:uuid:test-id</w:MessageID>"));
+        assert!(xml.contains("/discovery/Probe</w:Action>"));
+        assert!(xml.contains("<d:Probe></d:Probe>"));
+        let typed = String::from_utf8(ws_probe_message(true, "x")).unwrap();
+        assert!(typed.contains("<d:Types>wsdp:Device</d:Types>"));
+    }
+
+    /// Manueller Netzwerktest: `cargo test live_discovery -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_discovery_lists_hosts() {
+        let start = std::time::Instant::now();
+        let locals = local_ipv4_endpoints();
+        println!("local endpoints: {:?}", locals);
+        let hosts = discover_hosts(3500);
+        println!(
+            "discover_hosts found {} hosts in {:?}: {:?}",
+            hosts.len(),
+            start.elapsed(),
+            hosts
+        );
+        assert!(!locals.is_empty(), "keine lokalen IPv4-Schnittstellen gefunden");
+        assert!(start.elapsed() >= std::time::Duration::from_millis(2500));
     }
 }

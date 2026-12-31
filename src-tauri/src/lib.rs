@@ -63,6 +63,7 @@ fn settings_json(conn: &rusqlite::Connection) -> Value {
         "scanOnStart": db::get_setting(conn, "scan_on_start").map(|v| v == "1").unwrap_or(false),
         "startFullscreen": db::get_setting(conn, "start_fullscreen").map(|v| v == "1").unwrap_or(false),
         "layout": if layout == "list" { "list" } else { "grid" },
+        "categoryView": if db::get_setting(conn, "category_view").as_deref() == Some("tiles") { "tiles" } else { "list" },
         "lang": match db::get_setting(conn, "lang").as_deref() {
             Some("de") => "de",
             Some("en") => "en",
@@ -130,6 +131,11 @@ fn set_settings(state: tauri::State<AppState>, patch: Value) -> Result<Value, St
     if let Some(v) = patch.get("layout").and_then(|v| v.as_str()) {
         if v == "grid" || v == "list" {
             db::set_setting(&conn, "layout", v)?;
+        }
+    }
+    if let Some(v) = patch.get("categoryView").and_then(|v| v.as_str()) {
+        if v == "list" || v == "tiles" {
+            db::set_setting(&conn, "category_view", v)?;
         }
     }
     if let Some(v) = patch.get("lang").and_then(|v| v.as_str()) {
@@ -524,6 +530,14 @@ fn add_folder_source(
 }
 
 #[tauri::command(async)]
+fn discover_nas() -> Result<Value, String> {
+    off_thread(move || {
+        let hosts = net::discover_hosts(3500);
+        Ok(json!({ "hosts": hosts }))
+    })
+}
+
+#[tauri::command(async)]
 fn nas_connect(host: String, username: String, password: String) -> Result<Value, String> {
     let host = net::normalize_host(&host)?;
     let user = username.trim().to_string();
@@ -883,6 +897,36 @@ fn toggle_watchlist(
 ) -> Result<(), String> {
     let conn = state.db.lock().map_err(lock_err)?;
     db::set_watchlist(&conn, &kind, &reference, on)
+}
+
+#[tauri::command(async)]
+fn category_create(state: tauri::State<AppState>, name: String) -> Result<i64, String> {
+    let conn = state.db.lock().map_err(lock_err)?;
+    db::create_category(&conn, &name)
+}
+
+#[tauri::command(async)]
+fn category_rename(state: tauri::State<AppState>, id: i64, name: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(lock_err)?;
+    db::rename_category(&conn, id, &name)
+}
+
+#[tauri::command(async)]
+fn category_delete(state: tauri::State<AppState>, id: i64) -> Result<(), String> {
+    let conn = state.db.lock().map_err(lock_err)?;
+    db::delete_category(&conn, id)
+}
+
+#[tauri::command(async)]
+fn category_toggle_item(
+    state: tauri::State<AppState>,
+    category_id: i64,
+    kind: String,
+    reference: String,
+    on: bool,
+) -> Result<(), String> {
+    let conn = state.db.lock().map_err(lock_err)?;
+    db::set_category_item(&conn, category_id, &kind, &reference, on)
 }
 
 #[tauri::command(async)]
@@ -1632,6 +1676,7 @@ pub fn run() {
             tmdb_apply,
             tmdb_clear,
             add_folder_source,
+            discover_nas,
             nas_connect,
             nas_browse,
             add_nas_source,
@@ -1654,6 +1699,10 @@ pub fn run() {
             set_series_watched,
             reset_progress,
             toggle_watchlist,
+            category_create,
+            category_rename,
+            category_delete,
+            category_toggle_item,
             list_profiles,
             create_profile,
             rename_profile,
